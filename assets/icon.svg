@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<defs>
+<linearGradient id="jade" x1=".25" x2=".7" y2="1"><stop stop-color="#58ebc1"/><stop offset=".5" stop-color="#12b899"/><stop offset="1" stop-color="#006e69"/></linearGradient>
+<linearGradient id="metal" x2=".2" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#bcf9e7"/></linearGradient>
+<linearGradient id="night" x2=".4" y2="1"><stop stop-color="#203951"/><stop offset="1" stop-color="#061727"/></linearGradient>
+</defs>
+<rect x="90" y="100" width="844" height="844" rx="198" fill="#0c4148" opacity=".23"/>
+<rect x="90" y="88" width="844" height="844" rx="198" fill="url(#jade)"/>
+<rect x="99" y="97" width="826" height="826" rx="192" fill="none" stroke="#d0ffeb" stroke-width="6" opacity=".4"/>
+<path d="M361 512V400a151 151 0 0 1 302 0v112" stroke="#056759" stroke-width="80" fill="none"/>
+<path d="M361 500V388a151 151 0 0 1 302 0v112" stroke="url(#metal)" stroke-width="80" fill="none"/>
+<rect x="255" y="433" width="514" height="378" rx="94" fill="#08464e" opacity=".7"/>
+<rect x="255" y="418" width="514" height="378" rx="94" fill="url(#night)"/>
+<path d="M477 620a66 66 0 1 1 70 0l14 73q2 13-13 13h-72q-15 0-13-13z" fill="url(#metal)"/>
+</svg>

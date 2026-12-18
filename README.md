@@ -1,0 +1,74 @@
+<p align="right"><strong>English</strong> · <a href="README.es.md">Español</a></p>
+
+<p align="center"><img src="assets/icon.svg" width="88" height="88" alt="Cerrojo"></p>
+<h1 align="center">Cerrojo</h1>
+<p align="center">Find a Bitwarden login and copy a password from your Mac’s menu bar.</p>
+<p align="center">
+  <a href="https://github.com/jsred/cerrojo/releases/latest"><strong>Download for macOS</strong></a>
+  · Apple Silicon · macOS 14 or later · <a href="LICENSE">MIT</a>
+</p>
+
+<p align="center"><img src="assets/panel.png" width="490" alt="Two fictional logins in Cerrojo’s Spanish search panel with username, password and TOTP actions."></p>
+
+Press **Control + Option + B**, type part of a name, username or domain, and press **Return** to copy the password. Favorites appear first. The interface is in Spanish.
+
+Cerrojo is an independent, read-only client written in Swift and AppKit. It runs the [official Bitwarden CLI](https://bitwarden.com/help/cli/) on demand. You can quit the desktop app if you don’t need features such as browser biometric unlock or the SSH agent.
+
+> [!IMPORTANT]
+> This is an experimental project with no independent security audit. The app is ad hoc signed and has not been notarized by Apple. Review the source and [security notes](#security-and-limits) before using it. Start with a test account.
+
+## Get started
+
+1. Install the CLI with `brew install bitwarden-cli`. Cerrojo expects `/opt/homebrew/bin/bw`.
+2. [Download the latest ZIP](https://github.com/jsred/cerrojo/releases/latest) ending in `-arm64.zip`, [verify it](#verify-a-download), unzip it and move **Cerrojo.app** to Applications. If macOS blocks it, review [Apple’s guidance](https://support.apple.com/en-us/102445).
+3. Open Cerrojo and click the shield in the menu bar. Choose **Conectar en Terminal…** and select your account region, **bitwarden.com** or **bitwarden.eu**.
+4. Follow the CLI prompts in Terminal. Sign in with your email, master password and second factor, or use a [personal API key](https://bitwarden.com/help/personal-api-key/). Keep credentials out of chat and issue reports.
+5. Reopen the panel, choose **Comprobar conexión** if needed, and enter your master password to unlock. An API key alone cannot unlock the vault.
+
+## Keyboard shortcuts
+
+| Action | Shortcut |
+| --- | --- |
+| Show or hide Cerrojo from any app | ⌃⌥B |
+| Select a result | ↑ or ↓ |
+| Copy password | ↩ or double-click |
+| Copy username | ⌘↩ |
+| Copy a one-time code, if configured and available on your plan | ⌥↩ |
+| Generate and copy a 24-character password | ⌘G |
+| Sync with Bitwarden | ⌘R |
+| Hide the panel | Esc |
+| Lock immediately | ⌘L |
+
+Only ⌃⌥B is global. The generator does not save passwords. Keep the official client for editing, autofill, passkeys and logins that require a master password reprompt. Use **Cerrar sesión de Cerrojo…** to sign out of this profile.
+
+## Security and limits
+
+- The CLI profile lives in `~/Library/Application Support/Cerrojo/Bitwarden`, separate from your default CLI profile. It stays signed in until you sign out. Cerrojo starts no HTTP service.
+- Unlock sends the master password through a pipe. Cerrojo does not write it to disk. The temporary session key is held in memory and passed as `BW_SESSION` to CLI commands that need it. A sufficiently privileged process could read memory or environment variables.
+- Listing logins produces decrypted records. A short-lived process filters them to IDs, names, usernames, domains and favorite flags. Passwords and codes are requested by ID when copied. Memory erasure of every temporary copy cannot be guaranteed.
+- Hiding the panel clears the search index. Touch ID can reopen the session for up to five minutes from the original unlock. Without Touch ID, hiding locks the vault. Sleep, screen lock and manual lock end the session.
+- Clipboard entries are marked concealed, transient and local. Cerrojo clears them after 30 seconds if the clipboard has not changed. Clipboard managers may retain copies.
+- **Ver última versión en GitHub…** locks the vault and opens the releases page in your browser. You install updates manually.
+
+## Verify a download
+
+Download the ZIP and matching `.zip.sig` into Downloads. From a trusted checkout of this repository, run the following with the downloaded filename. This checks the Ed25519 signature using the public key in `Info.plist`. The release also includes a SHA-256 checksum.
+
+```sh
+archive="$HOME/Downloads/Cerrojo-1.0.0-arm64.zip"
+swift Tools/verify.swift "$archive" "$archive.sig"
+```
+
+## Build and test
+
+Install Xcode Command Line Tools and the Bitwarden CLI, then run from the repository root.
+
+```sh
+./test.sh
+./build.sh
+open build/Cerrojo.app --args --welcome
+```
+
+Tests use synthetic vault data, an isolated clipboard and a temporary signed-out CLI profile. [CI](https://github.com/jsred/cerrojo/actions/workflows/ci.yml) builds on macOS and reports Swift coverage. Run `./release.sh prepare` to package a local ZIP. Maintainers use Sparkle’s signing tools at release time only. The app ships without Sparkle.
+
+[MIT License](LICENSE) · Also by the author [Compás](https://github.com/jsred/compas) and [Minuto](https://github.com/jsred/minuto).
