@@ -32,7 +32,11 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   private(set) var busy = false
   private var hiding = false
   private(set) var checking = false
-  private var entries = [Entry]()
+  private var index = VaultIndex()
+  let vaultPicker = NSPopUpButton()
+  let folderPicker = NSPopUpButton()
+  private var vault: VaultScope { vaultPicker.selectedItem?.representedObject as? VaultScope ?? .all }
+  private var folder: FolderScope { folderPicker.selectedItem?.representedObject as? FolderScope ?? .all }
   private var filtered = [Entry]()
   private var hotkeyReady = false
 
@@ -116,6 +120,14 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     search.delegate = self
     search.font = .systemFont(ofSize: 15)
     search.controlSize = .large
+    for picker in [vaultPicker, folderPicker] {
+      picker.target = self
+      picker.action = #selector(changeScope(_:))
+      picker.autoenablesItems = false
+      picker.cell?.lineBreakMode = .byTruncatingMiddle
+    }
+    vaultPicker.setAccessibilityLabel("Bóveda u organización")
+    folderPicker.setAccessibilityLabel("Carpeta")
     search.maximumRecents = 0
     search.recentsAutosaveName = nil
     remember.toolTip = "Guardar la sesión cifrada en esta Mac hasta que desactives Touch ID o cierres sesión."
@@ -171,7 +183,8 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
       default: break
       }
     }
-    guard showingVault else { return false }
+    guard showingVault, !busy, panel.firstResponder !== vaultPicker,
+      panel.firstResponder !== folderPicker else { return false }
     switch e.keyCode {
     case 36, 76:
       copyField(mods.contains(.option) ? .totp : mods.contains(.command) ? .username : .password)
@@ -228,7 +241,13 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     table.isEnabled = true
     password.stringValue = ""
     search.stringValue = ""
-    entries.removeAll()
+    index = VaultIndex()
+    for picker in [vaultPicker, folderPicker] {
+      picker.menu?.cancelTracking()
+      picker.removeAllItems()
+      picker.toolTip = nil
+      picker.isEnabled = true
+    }
     filtered.removeAll()
     table.reloadData()
     actions.removeAll()
@@ -473,9 +492,9 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     session = key
     sessionUntil = Date().addingTimeInterval(300)
     expiry?.invalidate()
-    expiry = Timer.scheduledTimer(withTimeInterval: 300, repeats: false) { [weak self] _ in
-      self?.lock()
-    }
+    let timer = Timer(timeInterval: 300, repeats: false) { [weak self] _ in self?.lock() }
+    RunLoop.main.add(timer, forMode: .common)
+    expiry = timer
     fetch(sync: false)
   }
 
@@ -532,6 +551,8 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     }
     busy = true
     let id = serial
+    let previousVault = vault
+    let previousFolder = folder
     clearView()
     let spin = NSProgressIndicator()
     spin.style = .spinning
@@ -539,7 +560,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     spin.startAnimation(nil)
     message(sync ? "Sincronizando con Bitwarden…" : "Leyendo accesos…")
     worker.async { [weak self, cli] in
-      let result = try? cli.entries(key, sync: sync)
+      let result = try? cli.index(key, sync: sync)
       DispatchQueue.main.async { [weak self] in
         guard let self, self.serial == id else { return }
         self.busy = false
@@ -551,21 +572,32 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
               : "No se pudo leer la bóveda. Volvé a conectarte.", error: true)
           return
         }
-        self.showEntries(result)
+        self.showEntries(result, vault: previousVault, folder: previousFolder)
         if self.saveFailed {
           self.saveFailed = false
           self.message("No se pudo configurar Touch ID. Revisá las opciones.", error: true)
+        } else if result.incomplete {
+          self.message("Faltan nombres de bóvedas o carpetas. Probá sincronizar.", error: true)
         } else if sync { self.message("Sincronización completa.") }
       }
     }
   }
-  private func showEntries(_ records: [Entry]) {
+  private func showEntries(_ records: VaultIndex, vault: VaultScope, folder: FolderScope) {
     clearView()
-    entries = records
+    index = records
+    vaultPicker.addChoice("Todas las bóvedas", VaultScope.all, symbol: "square.stack")
+    vaultPicker.addChoice("Mi bóveda", VaultScope.personal, symbol: "person")
+    for (id, name) in organizations {
+      vaultPicker.addChoice(name, VaultScope.organization(id), symbol: "building.2")
+    }
+    vaultPicker.restoreChoice(vault)
+    loadFolders(selected: self.vault == vault ? folder : .all)
     syncButton.isHidden = false
     body.put(search, 18, 261, 454, 38)
-    body.put(results, 18, 55, 454, 198)
-    body.put(empty, 20, 136, 450, 30)
+    body.put(vaultPicker, 16, 225, 224, 30)
+    body.put(folderPicker, 244, 225, 230, 30)
+    body.put(results, 18, 49, 454, 170)
+    body.put(empty, 20, 119, 450, 30)
     actions = [
       button("Usuario  ⌘↩", #selector(copyUser)), button("Contraseña  ↩", #selector(copyPassword)),
       button("TOTP  ⌥↩", #selector(copyCode)),
@@ -578,9 +610,36 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     panel.makeFirstResponder(search)
     message("↑ ↓ para elegir · Esc para ocultar · ⌘L para bloquear")
   }
+  private var organizations: [(key: UUID, value: String)] {
+    index.organizations.sorted { $0.value.localizedStandardCompare($1.value) == .orderedAscending }
+  }
+
+  private func loadFolders(selected: FolderScope) {
+    folderPicker.removeAllItems()
+    folderPicker.addChoice("Todas las carpetas", FolderScope.all, symbol: "folder")
+    folderPicker.addChoice("Sin carpeta personal", FolderScope.unfiled, symbol: "tray")
+    for (id, name) in organizations where vault.includes(id) {
+      if let shared = index.collections[id] {
+        folderPicker.addFolders(shared, heading: "Compartidas · " + name, organization: id)
+      }
+    }
+    folderPicker.addFolders(index.folders, heading: "Mis carpetas")
+    folderPicker.restoreChoice(selected)
+  }
+
+  @objc private func changeScope(_ sender: NSPopUpButton) {
+    guard showingVault, !busy else { return }
+    sender.toolTip = sender.titleOfSelectedItem
+    if sender === vaultPicker { loadFolders(selected: .all) }
+    filter()
+    panel.makeFirstResponder(search)
+  }
+
   func controlTextDidChange(_ n: Notification) { if showingVault { filter() } }
   private func filter() {
-    filtered = entries.filter { $0.matches(search.stringValue) }
+    let scope = vault, location = folder, query = search.stringValue
+    let entries = index.entries.filter { scope.includes($0.organizationId) && location.includes($0) }
+    filtered = entries.filter { $0.matches(query) }
     table.reloadData()
     if !filtered.isEmpty {
       table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
@@ -589,7 +648,8 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     actions.forEach { $0.isEnabled = !filtered.isEmpty && !busy }
     empty.isHidden = !filtered.isEmpty
     empty.stringValue =
-      entries.isEmpty ? "Sin accesos disponibles. Probá sincronizar." : "Sin coincidencias"
+      index.entries.isEmpty ? "Sin accesos disponibles. Probá sincronizar."
+      : entries.isEmpty ? "No hay accesos en esta selección." : "Sin coincidencias"
     hint.stringValue = "\(filtered.count) de \(entries.count)"
   }
   func numberOfRows(in tableView: NSTableView) -> Int { filtered.count }
@@ -604,7 +664,16 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     icon.contentTintColor = entry.favorite ? .systemOrange : .secondaryLabelColor
     cell.put(icon, 6, 10, 22, 24)
     let title = label(entry.title, 14, .medium)
-    cell.put(title, 36, 22, 386, 20)
+    var titleWidth: CGFloat = 386
+    if vault == .all, let id = entry.organizationId, let name = index.organizations[id] {
+      let owner = label(name, 12, .regular, .secondaryLabelColor)
+      owner.alignment = .right
+      let width = min(ceil(owner.intrinsicContentSize.width) + 10, 155)
+      owner.toolTip = name
+      cell.put(owner, 422 - width, 23, width, 18)
+      titleWidth -= width + 10
+    }
+    cell.put(title, 36, 22, titleWidth, 20)
     let sub = ([entry.username] + entry.domains.prefix(1)).filter { !$0.isEmpty }.joined(
       separator: "  ·  ")
     cell.put(label(sub, 12, .regular, .secondaryLabelColor), 36, 3, 386, 18)
@@ -623,6 +692,8 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     let entry = filtered[table.selectedRow]
     busy = true
     actions.forEach { $0.isEnabled = false }
+    vaultPicker.isEnabled = false
+    folderPicker.isEnabled = false
     search.isEnabled = false
     table.isEnabled = false
     message("Consultando a Bitwarden…")
@@ -632,6 +703,8 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
       DispatchQueue.main.async { [weak self] in
         guard let self, self.serial == id, self.showingVault else { return }
         self.busy = false
+        self.vaultPicker.isEnabled = true
+        self.folderPicker.isEnabled = true
         self.search.isEnabled = true
         self.table.isEnabled = true
         self.actions.forEach { $0.isEnabled = true }

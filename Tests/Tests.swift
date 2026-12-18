@@ -20,8 +20,16 @@ import AppKit
       _ = try mock.unlock(Data("a\nb".utf8))
       fatalError()
     } catch VaultError.invalid {}
-    let entries = try mock.entries(token, sync: true)
-    precondition(entries.count == 2 && entries[0].favorite && entries[1].title == "Código")
+    let index = try mock.index(token, sync: true)
+    let entries = index.entries
+    precondition(!index.incomplete && index.organizations.count == 2 && index.folders.count == 2)
+    precondition(index.collections.count == 2 && entries[0].collectionIds.count == 2)
+    let failure = folder.appendingPathComponent("no-folders")
+    try Data().write(to: failure)
+    let partial = try mock.index(token, sync: false)
+    try fm.removeItem(at: failure)
+    precondition(partial.incomplete && partial.entries == entries && partial.folders.count == 1)
+    precondition(entries.count == 3 && entries[0].favorite && entries[1].title == "Código")
     let entry = entries[1]
     precondition(
       entry.matches("codigo demo") && entry.matches("EJEMPLO") && !entry.matches("skip")

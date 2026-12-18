@@ -8,7 +8,7 @@
   · Apple Silicon · macOS 14 o posterior · <a href="LICENSE">MIT</a>
 </p>
 
-<p align="center"><img src="assets/panel.png" width="490" alt="Buscador con dos accesos ficticios y botones para copiar usuario, contraseña o TOTP."></p>
+<p align="center"><img src="assets/panel.png" width="490" alt="Buscador con selectores de bóveda y carpeta, tres accesos ficticios y botones para copiar usuario, contraseña o TOTP."></p>
 
 Presioná **Control + Opción + B**, escribí parte del nombre, usuario o dominio y pulsá **Retorno** para copiar la contraseña. Los favoritos aparecen primero.
 
@@ -39,6 +39,10 @@ La integración usa un perfil de la CLI separado de la app, la extensión y la c
 
 ## Uso
 
+En **Todas las bóvedas**, elegí **Mi bóveda** para ver tus accesos personales o seleccioná una organización. En **Todas las carpetas**, elegí una carpeta personal o compartida. Las subcarpetas aparecen con su ruta completa, por ejemplo, `Equipo/Apps`. Cada carpeta muestra solo los accesos que contiene directamente.
+
+Al cambiar de bóveda se conserva el texto de búsqueda y se vuelve a **Todas las carpetas**. Al sincronizar, se mantiene la selección si sigue disponible. Al ocultar o bloquear el panel, se borra la selección.
+
 | Acción | Atajo |
 | --- | --- |
 | Mostrar u ocultar el panel | ⌃⌥B |
@@ -59,7 +63,7 @@ Los atajos locales requieren que el panel esté activo. El generador copia una c
 
 - La CLI se ejecuta bajo demanda desde `/opt/homebrew/bin/bw`. No se inicia un servicio HTTP. El perfil de Bitwarden reside en `~/Library/Application Support/Cerrojo/Bitwarden` y permanece conectado entre usos hasta cerrar sesión.
 - La contraseña de desbloqueo viaja a la CLI por una tubería anónima. Cerrojo no guarda la contraseña maestra en disco. La clave de sesión se pasa a la CLI mediante `BW_SESSION` solo en los procesos que la necesitan. Un proceso con privilegios suficientes para inspeccionar memoria o el entorno de otro proceso podría leer esos secretos.
-- La CLI entrega registros descifrados al listar accesos. Un proceso corto filtra esa salida antes de devolver identificadores, nombres, usuarios, dominios y estado de favorito al panel. La contraseña y el TOTP se consultan por identificador para copiar. No hay garantía de borrado físico de todas las copias transitorias en memoria.
+- La CLI entrega registros descifrados al listar accesos. Un proceso corto filtra esa salida antes de devolver identificadores, nombres, usuarios, dominios, estado de favorito y referencias a organizaciones y carpetas al panel. Cerrojo consulta los nombres de las organizaciones y carpetas por separado. La contraseña y el TOTP se consultan por identificador para copiar. No hay garantía de borrado físico de todas las copias transitorias en memoria.
 - **Con Touch ID persistente** se guarda la clave de sesión de la CLI cifrada con HPKE en `cerrojo-session.sealed`, dentro del perfil privado de Cerrojo. La clave de descifrado está protegida por el Secure Enclave de esta Mac y las [huellas registradas al activarla](https://developer.apple.com/documentation/security/secaccesscontrolcreateflags/biometrycurrentset). Cualquier huella de ese conjunto puede autorizar el acceso. Aprobá solo solicitudes que hayas iniciado.
 - Al ocultar el panel se descarta el índice. Con la opción activada también se descarta la clave en memoria. Tras cinco minutos, al bloquear la pantalla, suspender la Mac o pulsar ⌘L, Cerrojo se bloquea y conserva la sesión cifrada. La sesión de la CLI sigue vigente y una copia expuesta de su clave seguiría funcionando hasta que se revoque.
 - **Sin guardar la sesión**, Touch ID solo permite volver durante los cinco minutos posteriores al desbloqueo. Sin biometría, ocultar el panel bloquea la sesión. La suspensión y el bloqueo de pantalla o manual revocan la sesión temporal.

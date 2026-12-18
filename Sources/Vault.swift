@@ -10,6 +10,8 @@ struct Entry: Equatable, Codable {
   let username: String
   let domains: [String]
   let favorite: Bool
+  let organizationId, folderId: UUID?
+  let collectionIds: [UUID]
 
   func matches(_ text: String) -> Bool {
     let fields = [title, username] + domains
@@ -28,6 +30,8 @@ struct Entry: Equatable, Codable {
     let name: String?
     let type, reprompt: Int?
     let id: UUID?
+    let organizationId, folderId: UUID?
+    let collectionIds: [UUID]?
     let favorite: Bool?
     let login: Login?
     let deletedDate, archivedDate: String?
@@ -44,12 +48,47 @@ struct Entry: Equatable, Codable {
       }
       return Entry(
         id: id, title: r.name?.isEmpty == false ? r.name! : domains.first ?? "Sin título",
-        username: login.username ?? "", domains: domains, favorite: r.favorite == true)
+        username: login.username ?? "", domains: domains, favorite: r.favorite == true,
+        organizationId: r.organizationId, folderId: r.folderId, collectionIds: r.collectionIds ?? [])
     }.sorted { a, b in
       a.favorite != b.favorite
         ? a.favorite : a.title.localizedStandardCompare(b.title) == .orderedAscending
     }
   }
+}
+
+enum VaultScope: Equatable {
+  case all, personal, organization(UUID)
+
+  func includes(_ organizationId: UUID?) -> Bool {
+    switch self {
+    case .all: return true
+    case .personal: return organizationId == nil
+    case .organization(let id): return organizationId == id
+    }
+  }
+}
+
+enum FolderScope: Equatable {
+  case all, unfiled, folder(UUID), shared(organization: UUID, collection: UUID)
+
+  func includes(_ entry: Entry) -> Bool {
+    switch self {
+    case .all: return true
+    case .unfiled: return entry.folderId == nil
+    case .folder(let id): return entry.folderId == id
+    case .shared(let org, let id):
+      return entry.organizationId == org && entry.collectionIds.contains(id)
+    }
+  }
+}
+
+struct VaultIndex {
+  var entries = [Entry]()
+  var organizations = [UUID: String]()
+  var folders = [UUID: String]()
+  var collections = [UUID: [UUID: String]]()
+  var incomplete = false
 }
 
 // This mode runs in a short-lived child, never in the menu bar process.
@@ -220,11 +259,55 @@ final class Bitwarden {
     return key
   }
 
-  func entries(_ key: String, sync: Bool) throws -> [Entry] {
+  private struct Location: Decodable {
+    let id: UUID?  // The CLI also returns a synthetic "no folder" row.
+    let name: String
+    let organizationId: UUID?
+  }
+
+  func index(_ key: String, sync: Bool) throws -> VaultIndex {
     if sync { _ = try run(["sync"], session: key) }
     var raw = try run(["list", "items"], session: key)
     defer { raw.resetBytes(in: 0..<raw.count) }
-    return try JSONDecoder().decode([Entry].self, from: raw)
+    var index = VaultIndex(entries: try JSONDecoder().decode([Entry].self, from: raw))
+
+    // Keep search usable even if the CLI can't resolve a list of names.
+    func locations(_ kind: String) -> [Location] {
+      do {
+        let data = try run(["list", kind], session: key)
+        return try JSONDecoder().decode([Location].self, from: data)
+      } catch {
+        index.incomplete = true
+        return []
+      }
+    }
+    for org in locations("organizations") {
+      if let id = org.id { index.organizations[id] = org.name }
+    }
+    for folder in locations("folders") {
+      if let id = folder.id { index.folders[id] = folder.name }
+    }
+    if !index.organizations.isEmpty || index.entries.contains(where: { $0.organizationId != nil }) {
+      for collection in locations("collections") {
+        if let id = collection.id, let org = collection.organizationId {
+          index.collections[org, default: [:]][id] = collection.name
+        }
+      }
+    }
+    for entry in index.entries {
+      if let id = entry.folderId, index.folders[id] == nil {
+        index.folders[id] = "Carpeta " + id.uuidString.prefix(8)
+      }
+      if let org = entry.organizationId {
+        if index.organizations[org] == nil {
+          index.organizations[org] = "Organización " + org.uuidString.prefix(8)
+        }
+        for id in entry.collectionIds where index.collections[org]?[id] == nil {
+          index.collections[org, default: [:]][id] = "Compartida " + id.uuidString.prefix(8)
+        }
+      }
+    }
+    return index
   }
 
   func value(_ field: Field, of entry: Entry, key: String) throws -> String {

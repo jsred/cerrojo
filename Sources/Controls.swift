@@ -104,3 +104,41 @@ extension NSView {
     addSubview(view)
   }
 }
+
+extension NSPopUpButton {
+  func addChoice(_ title: String, _ value: Any, symbol: String, depth: Int = 0) {
+    // Add directly to the menu so identical names keep their distinct IDs.
+    let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+    item.representedObject = value
+    item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+    item.indentationLevel = min(depth, 15)
+    menu?.addItem(item)
+  }
+
+  func restoreChoice<T: Equatable>(_ value: T) {
+    selectItem(at: itemArray.firstIndex { $0.representedObject as? T == value } ?? 0)
+    toolTip = titleOfSelectedItem
+  }
+
+  func addFolders(_ names: [UUID: String], heading: String, organization: UUID? = nil) {
+    guard !names.isEmpty else { return }
+    menu?.addItem(.separator())
+    let header = NSMenuItem.sectionHeader(title: heading)
+    header.isEnabled = false
+    menu?.addItem(header)
+    let paths = Set(names.values)
+    let sorted = names.sorted { a, b in
+      let left = a.value.split(separator: "/", omittingEmptySubsequences: false)
+      let right = b.value.split(separator: "/", omittingEmptySubsequences: false)
+      return left.lexicographicallyPrecedes(right) {
+        String($0).localizedStandardCompare(String($1)) == .orderedAscending
+      }
+    }
+    for (id, path) in sorted {
+      // Only existing parent paths count. Bitwarden keeps the full name after a parent is deleted.
+      let depth = path.indices.filter { path[$0] == "/" && paths.contains(String(path[..<$0])) }.count
+      let scope = organization.map { FolderScope.shared(organization: $0, collection: id) } ?? .folder(id)
+      addChoice(path, scope, symbol: organization == nil ? "folder" : "folder.badge.person.crop", depth: depth)
+    }
+  }
+}

@@ -8,7 +8,7 @@
   · Apple Silicon · macOS 14 or later · <a href="LICENSE">MIT</a>
 </p>
 
-<p align="center"><img src="assets/panel.png" width="490" alt="Two fictional logins in Cerrojo’s Spanish search panel with username, password and TOTP actions."></p>
+<p align="center"><img src="assets/panel.png" width="490" alt="Cerrojo’s Spanish search panel with vault and folder menus, three fictional logins and copy actions."></p>
 
 Press **Control + Option + B**, type part of a name, username or domain, and press **Return** to copy the password. Favorites appear first. The interface is in Spanish.
 
@@ -31,6 +31,12 @@ Cerrojo is an independent, read-only client written in Swift and AppKit. It runs
 
 To delete the saved session and revoke its CLI key, choose **⋯ → Desactivar Touch ID y bloquear** or sign out. Changing enrolled fingerprints, switching accounts or invalidating the session requires the master password again.
 
+## Browse vaults and folders
+
+Use **Todas las bóvedas** to switch to **Mi bóveda** (personal logins) or an organization. Choose a personal or shared folder under **Todas las carpetas**. Nested folders show their full path, such as `Equipo/Apps`. Each folder shows only its direct logins.
+
+Switching vaults keeps your search and resets the folder. Sync keeps your selection if it still exists. Hiding or locking the panel clears the selection.
+
 ## Keyboard shortcuts
 
 | Action | Shortcut |
@@ -51,7 +57,7 @@ Only ⌃⌥B is global. The generator does not save passwords. Keep the official
 
 - The CLI profile lives in `~/Library/Application Support/Cerrojo/Bitwarden`, separate from your default CLI profile. It stays signed in until you sign out. Cerrojo starts no HTTP service.
 - Unlock sends the master password through a pipe. Cerrojo does not write it to disk. The session key is passed as `BW_SESSION` to CLI commands that need it. A sufficiently privileged process could read memory or environment variables.
-- Listing logins produces decrypted records. A short-lived process filters them to IDs, names, usernames, domains and favorite flags. Passwords and codes are requested by ID when copied. Memory erasure of every temporary copy cannot be guaranteed.
+- Listing logins produces decrypted records. A short-lived process filters them to IDs, names, usernames, domains, favorite flags and references to organizations and folders. Cerrojo loads organization and folder names separately. Passwords and codes are requested by ID when copied. Memory erasure of every temporary copy cannot be guaranteed.
 - **Persistent Touch ID is optional.** Cerrojo stores the HPKE-encrypted CLI session key in `cerrojo-session.sealed` inside its private CLI profile. This Mac’s Secure Enclave protects the decryption key with the [fingerprints enrolled at setup](https://developer.apple.com/documentation/security/secaccesscontrolcreateflags/biometrycurrentset). Any of those fingerprints can authorize access. Approve only prompts you initiated.
 - Hiding the panel clears the index. With persistent Touch ID enabled, it also drops the in-memory session key. After five minutes, sleep, screen lock or ⌘L, Cerrojo locks and retains the encrypted session. The underlying CLI session remains valid, so an exposed copy of the key would still work until revoked.
 - **Without persistence**, Touch ID can resume the in-memory session for up to five minutes. Without biometrics, hiding the panel locks it. Sleep, screen lock and manual lock revoke the temporary session.

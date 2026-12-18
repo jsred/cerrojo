@@ -9,11 +9,12 @@ identifier = "11111111-1111-4111-8111-111111111111"
 item = dict(id=identifier, name="Demo", type=1, reprompt=0, notes="private",
             login=dict(username="test", password="secret", totp="seed",
                        uris=[dict(uri="https://demo.invalid/hidden?value=private")]))
-records = [item, dict(item, reprompt=1), dict(item, deletedDate="today")]
+locations = dict(organizationId=identifier, folderId=identifier, collectionIds=[identifier])
+records = [item, dict(item, name="Work", **locations), dict(item, reprompt=1), dict(item, deletedDate="today")]
 result = subprocess.run([binary, "--filter-items"], input=json.dumps(records).encode(),
                         capture_output=True, check=True, timeout=10)
-expected = dict(id=identifier, title="Demo", username="test", domains=["demo.invalid"], favorite=False)
-if json.loads(result.stdout) != [expected] or result.stderr:
+expected = dict(id=identifier, title="Demo", username="test", domains=["demo.invalid"], favorite=False, collectionIds=[])
+if json.loads(result.stdout) != [expected, dict(expected, title="Work", **locations)] or result.stderr:
     sys.exit("Unexpected fields or diagnostic output from the search filter")
 bad = subprocess.run([binary, "--filter-items"], input=b"invalid", capture_output=True, timeout=10)
 if bad.returncode != 1 or bad.stdout or bad.stderr:
