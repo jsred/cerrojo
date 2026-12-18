@@ -69,7 +69,7 @@ Only ⌃⌥B is global. The generator does not save passwords. Keep the official
 Download the ZIP and matching `.zip.sig` into Downloads. From a trusted checkout of this repository, run the following with the downloaded filename. This checks the Ed25519 signature using the public key in `Info.plist`. The release also includes a SHA-256 checksum.
 
 ```sh
-archive="$HOME/Downloads/Cerrojo-1.0.0-arm64.zip"
+archive="$HOME/Downloads/Cerrojo-1.1.0-arm64.zip"
 swift Tools/verify.swift "$archive" "$archive.sig"
 ```
 

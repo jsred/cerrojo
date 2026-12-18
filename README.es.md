@@ -75,7 +75,7 @@ Los atajos locales requieren que el panel esté activo. El generador copia una c
 Guardá el ZIP y su archivo de firma en Descargas. Desde una copia de confianza de este repositorio, ejecutá estos comandos con el nombre del ZIP que descargaste. Se comprueba la firma Ed25519 con la clave pública de `Info.plist`. También se publica la suma SHA-256.
 
 ```sh
-archive="$HOME/Downloads/Cerrojo-1.0.0-arm64.zip"
+archive="$HOME/Downloads/Cerrojo-1.1.0-arm64.zip"
 swift Tools/verify.swift "$archive" "$archive.sig"
 ```
 
