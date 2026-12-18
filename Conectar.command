@@ -1,5 +1,6 @@
 #!/bin/zsh -f
-set -eu
+set -euo pipefail
+helper="${0:A:h:h}/MacOS/Cerrojo"
 umask 077
 dir="$HOME/Library/Application Support/Cerrojo/Bitwarden"
 mkdir -p -m 700 "$dir"
@@ -26,6 +27,24 @@ echo "Cuenta en $domain"
 echo '1   Correo y contraseña maestra'
 echo '2   Clave API personal de Bitwarden'
 read -r 'mode?Método [1/2] › '
+# Pipe the CLI session directly to the app only after explicit opt-in.
+if [[ "$mode" == 1 && -x "$helper" ]]; then
+  echo 'Touch ID permite guardar la sesión cifrada en esta Mac sin guardar la contraseña maestra.'
+  read -r 'remember?¿Usar Touch ID en esta Mac? [s/N] › '
+  if [[ "$remember" == [sS] ]]; then
+    if vault login --raw | "$helper" --remember-login; then
+      echo 'Touch ID listo. Volvé a abrir Cerrojo.'
+      exit 0
+    fi
+    if vault login --check >/dev/null 2>&1; then
+      vault lock >/dev/null
+      echo 'La cuenta quedó conectada. Para activar Touch ID, desbloqueá una vez en Cerrojo.'
+      exit 0
+    fi
+    echo 'No se pudo iniciar sesión. Verificá la región y el método de acceso.'
+    exit 1
+  fi
+fi
 # Discard stdout so a successful login cannot print a session token.
 sign_in() {
   case "$mode" in

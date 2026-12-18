@@ -97,7 +97,7 @@ final class Bitwarden {
   static let profile = FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent("Library/Application Support/Cerrojo/Bitwarden", isDirectory: true)
   private let executable: URL
-  private let directory: URL
+  let directory: URL
   private let timeout: TimeInterval
   init(
     binary: String = Bitwarden.path, directory: URL = Bitwarden.profile, timeout: TimeInterval = 50
@@ -187,14 +187,21 @@ final class Bitwarden {
     return data
   }
 
-  func connected() throws -> Bool {
-    struct Status: Decodable { let status: String }
-    let status = try JSONDecoder().decode(Status.self, from: run(["status"])).status
-    switch status {
-    case "unlocked", "locked": return true
-    case "unauthenticated": return false
-    default: throw VaultError.invalid
+  struct Status: Decodable {
+    let status: String
+    let userId: UUID?
+  }
+
+  func status(session: String? = nil) throws -> Status {
+    let result = try JSONDecoder().decode(Status.self, from: run(["status"], session: session))
+    guard ["locked", "unlocked", "unauthenticated"].contains(result.status) else {
+      throw VaultError.invalid
     }
+    return result
+  }
+
+  func connected() throws -> Bool {
+    try status().status != "unauthenticated"
   }
 
   func unlock(_ password: Data) throws -> String {
@@ -203,6 +210,10 @@ final class Bitwarden {
     }
     var raw = try run(["unlock", "--passwordfile", "/dev/stdin"], input: password + [10])
     defer { raw.resetBytes(in: 0..<raw.count) }
+    return try Self.sessionKey(raw)
+  }
+
+  static func sessionKey(_ raw: Data) throws -> String {
     guard let key = String(data: raw, encoding: .utf8)?.trimmingCharacters(in: .newlines),
       let decoded = Data(base64Encoded: key), [32, 64].contains(decoded.count)
     else { throw VaultError.invalid }

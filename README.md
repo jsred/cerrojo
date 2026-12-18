@@ -23,7 +23,13 @@ Cerrojo is an independent, read-only client written in Swift and AppKit. It runs
 2. [Download the latest ZIP](https://github.com/jsred/cerrojo/releases/latest) ending in `-arm64.zip`, [verify it](#verify-a-download), unzip it and move **Cerrojo.app** to Applications. If macOS blocks it, review [Apple’s guidance](https://support.apple.com/en-us/102445).
 3. Open Cerrojo and click the shield in the menu bar. Choose **Conectar en Terminal…** and select your account region, **bitwarden.com** or **bitwarden.eu**.
 4. Follow the CLI prompts in Terminal. Sign in with your email, master password and second factor, or use a [personal API key](https://bitwarden.com/help/personal-api-key/). Keep credentials out of chat and issue reports.
-5. Reopen the panel, choose **Comprobar conexión** if needed, and enter your master password to unlock. An API key alone cannot unlock the vault.
+5. Reopen the panel, choose **Comprobar conexión** if needed, and confirm with your fingerprint if you enabled Touch ID during email sign-in. An API key alone cannot unlock the vault.
+
+### Unlock with Touch ID
+
+**Already signed in?** Select **Usar Touch ID en esta Mac** and unlock once with your master password. Future opens, including after restarting the app, prompt for a fingerprint. Canceling keeps the vault locked.
+
+To delete the saved session and revoke its CLI key, choose **⋯ → Desactivar Touch ID y bloquear** or sign out. Changing enrolled fingerprints, switching accounts or invalidating the session requires the master password again.
 
 ## Keyboard shortcuts
 
@@ -44,9 +50,11 @@ Only ⌃⌥B is global. The generator does not save passwords. Keep the official
 ## Security and limits
 
 - The CLI profile lives in `~/Library/Application Support/Cerrojo/Bitwarden`, separate from your default CLI profile. It stays signed in until you sign out. Cerrojo starts no HTTP service.
-- Unlock sends the master password through a pipe. Cerrojo does not write it to disk. The temporary session key is held in memory and passed as `BW_SESSION` to CLI commands that need it. A sufficiently privileged process could read memory or environment variables.
+- Unlock sends the master password through a pipe. Cerrojo does not write it to disk. The session key is passed as `BW_SESSION` to CLI commands that need it. A sufficiently privileged process could read memory or environment variables.
 - Listing logins produces decrypted records. A short-lived process filters them to IDs, names, usernames, domains and favorite flags. Passwords and codes are requested by ID when copied. Memory erasure of every temporary copy cannot be guaranteed.
-- Hiding the panel clears the search index. Touch ID can reopen the session for up to five minutes from the original unlock. Without Touch ID, hiding locks the vault. Sleep, screen lock and manual lock end the session.
+- **Persistent Touch ID is optional.** Cerrojo stores the HPKE-encrypted CLI session key in `cerrojo-session.sealed` inside its private CLI profile. This Mac’s Secure Enclave protects the decryption key with the [fingerprints enrolled at setup](https://developer.apple.com/documentation/security/secaccesscontrolcreateflags/biometrycurrentset). Any of those fingerprints can authorize access. Approve only prompts you initiated.
+- Hiding the panel clears the index. With persistent Touch ID enabled, it also drops the in-memory session key. After five minutes, sleep, screen lock or ⌘L, Cerrojo locks and retains the encrypted session. The underlying CLI session remains valid, so an exposed copy of the key would still work until revoked.
+- **Without persistence**, Touch ID can resume the in-memory session for up to five minutes. Without biometrics, hiding the panel locks it. Sleep, screen lock and manual lock revoke the temporary session.
 - Clipboard entries are marked concealed, transient and local. Cerrojo clears them after 30 seconds if the clipboard has not changed. Clipboard managers may retain copies.
 - **Ver última versión en GitHub…** locks the vault and opens the releases page in your browser. You install updates manually.
 

@@ -11,7 +11,10 @@ assert(!process.env.BW_CLIENTSECRET);
 assert.equal(fs.realpathSync(process.env.BITWARDENCLI_APPDATA_DIR), fs.realpathSync(process.cwd()));
 const id = 'ba419ec0-a413-4111-b8b6-aff6b822b02e';
 const out = x => process.stdout.write(x);
-if (args[0] === 'status') out('{"status":"locked"}');
+if (args[0] === 'status') {
+  const status = process.env.BW_SESSION === token ? 'unlocked' : 'locked';
+  out(JSON.stringify({status, userId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'}));
+}
 else if (args[0] === 'unlock') {
   assert.deepEqual(args, ['unlock','--passwordfile','/dev/stdin']);
   assert.equal(process.env.BW_SESSION,undefined);

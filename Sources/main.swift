@@ -10,7 +10,13 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   let panel = VaultPanel()
   private let cli: Bitwarden
   private let clipboard: Clipboard
-  init(cli: Bitwarden = Bitwarden(), clipboard: Clipboard = Clipboard()) {
+  private let touch: TouchID
+  private var account: UUID?
+  private var manual = false
+  private var saveFailed = false
+  let remember = NSButton(checkboxWithTitle: "Usar Touch ID en esta Mac", target: nil, action: nil)
+  init(cli: Bitwarden = Bitwarden(), clipboard: Clipboard = Clipboard(), touch: TouchID? = nil) {
+    self.touch = touch ?? TouchID(directory: cli.directory)
     self.cli = cli
     self.clipboard = clipboard
     super.init()
@@ -112,6 +118,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     search.controlSize = .large
     search.maximumRecents = 0
     search.recentsAutosaveName = nil
+    remember.toolTip = "Guardar la sesión cifrada en esta Mac hasta que desactives Touch ID o cierres sesión."
     password.placeholderString = "Contraseña maestra de Bitwarden"
     password.controlSize = .large
     password.target = self
@@ -216,6 +223,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   private func clearView() {
     panel.makeFirstResponder(nil)
     password.isEnabled = true
+    remember.isEnabled = true
     search.isEnabled = true
     table.isEnabled = true
     password.stringValue = ""
@@ -245,12 +253,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     defer { hiding = false }
     panel.orderOut(nil)
     cancelUI()
-    if pending || !canTouch { discardSession(force: pending) }
-  }
-  private var canTouch: Bool {
-    let ctx = LAContext()
-    return ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
-      && ctx.biometryType == .touchID
+    if pending || touch.saved || !touch.available { discardSession(force: pending) }
   }
   private func discardSession(force: Bool = false) {
     expiry?.invalidate()
@@ -258,7 +261,11 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     let hadSession = session != nil
     session = nil
     sessionUntil = .distantPast
-    if hadSession || force || busy { worker.async { [cli] in try? cli.lock() } }
+    // bw lock revokes the session key. With opt-in persistence, lock the panel
+    // and drop the plaintext key, requiring a new Touch ID approval to recover it.
+    if (hadSession || force || busy) && !touch.saved {
+      worker.async { [cli] in try? cli.lock() }
+    }
   }
   @objc func lock() {
     discardSession()
@@ -290,7 +297,16 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   }
   private func gate() {
     clearView()
-    let bio = session != nil
+    if checking {
+      let spinner = NSProgressIndicator()
+      spinner.style = .spinning
+      body.put(spinner, 229, 158, 32, 32)
+      spinner.startAnimation(nil)
+      message("Comprobando la conexión con Bitwarden…")
+      return
+    }
+    let canSave = connected && account != nil && touch.available
+    let bio = session != nil || (!manual && canSave && touch.saved)
     let symbol = NSImageView()
     symbol.image = NSImage(
       systemSymbolName: bio ? "touchid" : connected ? "lock" : "key.fill",
@@ -307,7 +323,9 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
       bio
         ? "Confirmá tu identidad para volver a buscar."
         : connected
-          ? "La contraseña maestra no se guarda." : "Iniciá sesión en Terminal con la CLI oficial.",
+          ? (canSave ? "Touch ID guarda la sesión cifrada, nunca tu contraseña."
+            : "La contraseña maestra no se guarda.")
+          : "Iniciá sesión en Terminal con la CLI oficial.",
       13, .regular, .secondaryLabelColor)
     info.alignment = .center
     body.put(info, 16, 168, 458, 23)
@@ -318,14 +336,17 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     primary.controlSize = .large
     primary.bezelColor = .systemTeal
     primary.keyEquivalent = "\r"
-    body.put(primary, 89, connected && !bio ? 49 : 102, 312, 40)
+    body.put(primary, 89, connected && !bio ? (canSave ? 23 : 49) : 102, 312, 40)
     if connected && !bio {
-      body.put(password, 92, 100, 306, 36)
+      body.put(password, 92, canSave ? 116 : 100, 306, 36)
+      if canSave {
+        body.put(remember, 94, 76, 304, 28)
+      }
       panel.makeFirstResponder(password)
     } else {
       let secondary = button(
         bio ? "Usar contraseña maestra" : "Comprobar conexión",
-        bio ? #selector(lock) : #selector(check))
+        bio ? #selector(usePassword) : #selector(check))
       body.put(secondary, 92, 52, 306, 34)
     }
     message(
@@ -333,6 +354,31 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
         ? "Bloqueo a los 5 minutos o con ⌘L."
         : "El perfil de Cerrojo es independiente de la app oficial.")
   }
+  @objc func usePassword() {
+    manual = true
+    remember.state = touch.saved ? .on : .off
+    lock()
+  }
+
+  @objc func disableTouch() {
+    sleepLock()
+    remember.state = .off
+    do { try touch.forget() } catch {
+      let alert = NSAlert()
+      alert.messageText = "No se pudo borrar la sesión cifrada. Cerrá sesión en Cerrojo."
+      alert.runModal()
+    }
+    worker.async { [cli] in
+      do { try cli.lock() } catch {
+        DispatchQueue.main.async {
+          let warning = NSAlert()
+          warning.messageText = "No se pudo revocar la sesión de la CLI. Cerrá sesión en Cerrojo."
+          warning.runModal()
+        }
+      }
+    }
+  }
+
   @objc private func connect() {
     guard !busy, !checking,
       let url = Bundle.main.url(forResource: "Conectar", withExtension: "command")
@@ -359,25 +405,30 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     discardSession()
     cancelUI()
     checking = true
+    manual = false
+    account = nil
     let id = serial
     gate()
-    primary.isEnabled = false
-    message("Comprobando la conexión con Bitwarden…")
     worker.async { [weak self, cli] in
-      let status = try? cli.connected()
+      let status = try? cli.status()
       DispatchQueue.main.async { [weak self] in
         guard let self, self.serial == id else { return }
         self.checking = false
-        self.connected = status ?? false
+        self.connected = status.map { $0.status != "unauthenticated" } ?? false
+        self.account = self.connected ? status?.userId : nil
+        if status?.status == "unauthenticated" { try? self.touch.forget() }
+        self.remember.state = self.touch.saved ? .on : .off
         self.gate()
         if status == nil {
           self.message("Revisá que bitwarden-cli esté instalado con Homebrew.", error: true)
+        } else if self.account != nil && self.touch.saved && self.touch.available {
+          self.authenticate()
         }
       }
     }
   }
   @objc func unlock() {
-    guard connected, !busy, !checking, session == nil else { return }
+    guard connected, !busy, !checking, session == nil, password.window != nil else { return }
     let bytes = Data(password.stringValue.utf8)
     password.stringValue = ""
     guard !bytes.isEmpty else {
@@ -386,6 +437,8 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     }
     busy = true
     password.isEnabled = false
+    let enroll = remember.window != nil && remember.state == .on
+    remember.isEnabled = false
     primary.isEnabled = false
     message("Desbloqueando con Bitwarden…")
     let id = serial
@@ -401,39 +454,70 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
             "No se pudo desbloquear. Revisá la clave o reconectá la cuenta.", error: true)
           return
         }
-        self.session = result
-        self.sessionUntil = Date().addingTimeInterval(300)
-        self.expiry = Timer.scheduledTimer(withTimeInterval: 300, repeats: false) { [weak self] _ in
-          self?.lock()
+        self.manual = false
+        do {
+          if enroll, let account = self.account {
+            try self.touch.save(result, account: account)
+          } else if self.touch.saved {
+            try self.touch.forget()
+          }
+        } catch {
+          self.saveFailed = true
         }
-        self.fetch(sync: false)
+        self.beginSession(result)
       }
     }
   }
-  @objc private func authenticate() {
-    guard session != nil, sessionUntil > Date(), canTouch else {
-      lock()
-      return
+
+  private func beginSession(_ key: String) {
+    session = key
+    sessionUntil = Date().addingTimeInterval(300)
+    expiry?.invalidate()
+    expiry = Timer.scheduledTimer(withTimeInterval: 300, repeats: false) { [weak self] _ in
+      self?.lock()
     }
-    guard auth == nil else { return }
+    fetch(sync: false)
+  }
+
+  @objc func authenticate() {
+    guard !checking, !busy, auth == nil, panel.isVisible else { return }
+    guard touch.available else { usePassword(); return }
     let context = LAContext()
-    context.localizedFallbackTitle = ""
     auth = context
+    busy = true
+    primary.isEnabled = false
     let id = serial
-    context.evaluatePolicy(
-      .deviceOwnerAuthenticationWithBiometrics,
-      localizedReason: "Volver a la sesión de Bitwarden en Cerrojo"
-    ) { [weak self] ok, _ in
+    touch.confirm(context) { [weak self] ok in
       DispatchQueue.main.async { [weak self] in
-        guard let self, self.serial == id else { return }
-        self.auth = nil
-        guard ok, self.sessionUntil > Date() else {
-          self.lock()
-          return
-        }
+        guard let self, self.serial == id, self.auth === context else { return }
         NSApp.activate(ignoringOtherApps: true)
         self.panel.makeKeyAndOrderFront(nil)
-        self.fetch(sync: false)
+        guard ok else {
+          self.lock()
+          self.message("Touch ID cancelado. Podés volver a intentarlo.")
+          return
+        }
+        if self.session != nil && self.sessionUntil > Date() {
+          self.auth = nil
+          context.invalidate()
+          self.fetch(sync: false)
+          return
+        }
+        guard let account = self.account, self.touch.saved else { self.usePassword(); return }
+        self.worker.async { [weak self, touch = self.touch] in
+          let result = try? touch.recover(account: account, context: context)
+          context.invalidate()
+          DispatchQueue.main.async { [weak self] in
+            guard let self, self.serial == id, self.auth === context else { return }
+            self.auth = nil
+            guard let result else {
+              self.usePassword()
+              self.message("No se pudo recuperar la sesión. Desbloqueá con tu contraseña.", error: true)
+              return
+            }
+            self.beginSession(result)
+          }
+        }
       }
     }
   }
@@ -460,7 +544,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
         guard let self, self.serial == id else { return }
         self.busy = false
         guard let result, self.sessionUntil > Date() else {
-          self.lock()
+          if !sync && self.touch.saved { self.usePassword() } else { self.lock() }
           self.message(
             sync
               ? "Falló la sincronización. Revisá tu conexión."
@@ -468,7 +552,10 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
           return
         }
         self.showEntries(result)
-        if sync { self.message("Sincronización completa.") }
+        if self.saveFailed {
+          self.saveFailed = false
+          self.message("No se pudo configurar Touch ID. Revisá las opciones.", error: true)
+        } else if sync { self.message("Sincronización completa.") }
       }
     }
   }
@@ -600,6 +687,9 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     row("Bloquear ahora", #selector(lock), "l", enabled: session != nil)
     menu.addItem(.separator())
     row("Comprobar conexión", #selector(check), enabled: !busy && panel.isVisible && session == nil)
+    if touch.saved {
+      row("Desactivar Touch ID y bloquear", #selector(disableTouch), enabled: !busy && !checking)
+    }
     if connected {
       row("Cerrar sesión de Cerrojo…", #selector(logout), enabled: !busy && !checking)
     }
@@ -620,11 +710,20 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     alert.addButton(withTitle: "Cancelar")
     alert.addButton(withTitle: "Cerrar sesión")
     guard alert.runModal() == .alertSecondButtonReturn else { return }
+    let removed = (try? touch.forget()) != nil
+    remember.state = .off
     worker.async { [weak self, cli] in
+      try? cli.lock()
       let ok = (try? cli.logout()) != nil
       DispatchQueue.main.async { [weak self] in
         if ok {
           self?.connected = false
+          self?.account = nil
+          if !removed {
+            let warning = NSAlert()
+            warning.messageText = "Sesión cerrada. No se pudo borrar el archivo de sesión cifrado."
+            warning.runModal()
+          }
         } else {
           let warning = NSAlert()
           warning.messageText = "No se pudo cerrar la sesión. La bóveda quedó bloqueada."
@@ -638,6 +737,13 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   @main enum EntryPoint {
     static func main() {
       IndexFilter.runIfNeeded()
+      if CommandLine.arguments.dropFirst() == ["--remember-login"] {
+        let cli = Bitwarden()
+        do {
+          try TouchID(directory: cli.directory).enrollLogin(from: .standardInput, cli: cli)
+          exit(0)
+        } catch { exit(1) }
+      }
       let app = NSApplication.shared
       let delegate = Cerrojo()
       app.setActivationPolicy(.accessory)

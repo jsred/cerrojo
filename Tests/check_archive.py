@@ -19,3 +19,7 @@ bad = subprocess.run([binary, "--filter-items"], input=b"invalid", capture_outpu
 if bad.returncode != 1 or bad.stdout or bad.stderr:
     sys.exit("Invalid input must fail without exposing data")
 print("Verified the app launches and filters synthetic vault records.")
+
+bad_login = subprocess.run([binary, "--remember-login"], input=b"invalid", capture_output=True, timeout=10)
+if bad_login.returncode != 1 or bad_login.stdout or bad_login.stderr:
+    sys.exit("Login helper must reject malformed sessions silently")

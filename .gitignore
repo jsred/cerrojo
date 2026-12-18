@@ -10,3 +10,4 @@ build/
 data.json
 Bitwarden/
 *.zip
+*.sealed

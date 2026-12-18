@@ -30,6 +30,7 @@ import AppKit
     let name = try mock.value(.username, of: entry, key: token)
     let code = try mock.value(.totp, of: entry, key: token)
     precondition(pw == " demo example " && name == "demo" && code == "020304")
+    try sealTests(mock, token)
     try mock.lock()
     try mock.logout()
     print("Passed isolated CLI, input pipe, permissions, filters, sync and copying.")
