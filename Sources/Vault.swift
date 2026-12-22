@@ -5,13 +5,23 @@ enum VaultError: Error {
 }
 
 struct Entry: Equatable, Codable {
-  let id: UUID
+  let id: String
   let title: String
   let username: String
   let domains: [String]
   let favorite: Bool
   let organizationId, folderId: UUID?
   let collectionIds: [UUID]
+  var onePasswordVault: OnePassword.Vault?
+
+  static func precedes(_ a: Entry, _ b: Entry) -> Bool {
+    a.favorite != b.favorite
+      ? a.favorite : a.title.localizedStandardCompare(b.title) == .orderedAscending
+  }
+
+  static func domain(_ value: String) -> String? {
+    URL(string: value.contains("://") ? value : "https://" + value)?.host
+  }
 
   func matches(_ text: String) -> Bool {
     let fields = [title, username] + domains
@@ -42,29 +52,36 @@ struct Entry: Equatable, Codable {
       guard r.type == 1, r.reprompt == 0, let id = r.id, let login = r.login,
         r.deletedDate == nil, r.archivedDate == nil
       else { return nil }
-      let domains = (login.uris ?? []).compactMap { site -> String? in
-        guard let s = site.uri else { return nil }
-        return URL(string: s.contains("://") ? s : "https://" + s)?.host
-      }
+      let domains = (login.uris ?? []).compactMap { $0.uri.flatMap(domain) }
       return Entry(
-        id: id, title: r.name?.isEmpty == false ? r.name! : domains.first ?? "Sin título",
+        id: id.uuidString, title: r.name?.isEmpty == false ? r.name! : domains.first ?? "Sin título",
         username: login.username ?? "", domains: domains, favorite: r.favorite == true,
         organizationId: r.organizationId, folderId: r.folderId, collectionIds: r.collectionIds ?? [])
-    }.sorted { a, b in
-      a.favorite != b.favorite
-        ? a.favorite : a.title.localizedStandardCompare(b.title) == .orderedAscending
-    }
+    }.sorted(by: precedes)
   }
 }
 
 enum VaultScope: Equatable {
-  case all, personal, organization(UUID)
+  case all, bitwarden, personal, organization(UUID), onePassword(String?)
 
-  func includes(_ organizationId: UUID?) -> Bool {
+  var onlyOnePassword: Bool {
+    if case .onePassword = self { return true }
+    return false
+  }
+
+  func includes(_ entry: Entry) -> Bool {
+    if let vault = entry.onePasswordVault {
+      switch self {
+      case .all, .onePassword(nil): return true
+      case .onePassword(let id): return vault.id == id
+      default: return false
+      }
+    }
     switch self {
-    case .all: return true
-    case .personal: return organizationId == nil
-    case .organization(let id): return organizationId == id
+    case .all, .bitwarden: return true
+    case .personal: return entry.organizationId == nil
+    case .organization(let id): return entry.organizationId == id
+    case .onePassword: return false
     }
   }
 }
@@ -75,7 +92,7 @@ enum FolderScope: Equatable {
   func includes(_ entry: Entry) -> Bool {
     switch self {
     case .all: return true
-    case .unfiled: return entry.folderId == nil
+    case .unfiled: return entry.onePasswordVault == nil && entry.folderId == nil
     case .folder(let id): return entry.folderId == id
     case .shared(let org, let id):
       return entry.organizationId == org && entry.collectionIds.contains(id)
@@ -89,6 +106,15 @@ struct VaultIndex {
   var folders = [UUID: String]()
   var collections = [UUID: [UUID: String]]()
   var incomplete = false
+  var onePasswordVaults = [String: String]()
+
+  mutating func addOnePassword(_ logins: [Entry]) {
+    for entry in logins {
+      if let vault = entry.onePasswordVault { onePasswordVaults[vault.id] = vault.name }
+    }
+    entries.append(contentsOf: logins)
+    entries.sort(by: Entry.precedes)
+  }
 }
 
 // This mode runs in a short-lived child, never in the menu bar process.
@@ -107,7 +133,7 @@ enum IndexFilter {
   }
 }
 
-private func readBounded(_ handle: FileHandle) throws -> Data {
+func readBounded(_ handle: FileHandle) throws -> Data {
   var data = Data()
   while let part = try handle.read(upToCount: 65536), !part.isEmpty {
     guard data.count + part.count <= 64 * 1024 * 1024 else { throw VaultError.invalid }
@@ -154,76 +180,10 @@ final class Bitwarden {
     try FileManager.default.createDirectory(
       at: directory, withIntermediateDirectories: true,
       attributes: [.posixPermissions: 0o700])
-    let proc = Process()
-    proc.executableURL = executable
-    proc.currentDirectoryURL = directory
-    proc.arguments = arguments + ["--nointeraction", "--raw"]
-    var env = [
-      "HOME": FileManager.default.homeDirectoryForCurrentUser.path,
-      "LANG": "en_US.UTF-8", "PATH": "/usr/bin:/bin:/opt/homebrew/bin",
-      "BITWARDENCLI_APPDATA_DIR": directory.path,
-    ]
+    var env = ["BITWARDENCLI_APPDATA_DIR": directory.path]
     env["BW_SESSION"] = session
-    proc.environment = env
-    let output = Pipe()
-    var filter: Process?
-    if arguments == ["list", "items"] {
-      let pipe = Pipe()
-      let child = Process()
-      guard let executable = Bundle.main.executableURL else { throw VaultError.missing }
-      child.executableURL = executable
-      child.arguments = [IndexFilter.flag]
-      child.environment = ["LANG": "en_US.UTF-8"]
-      #if TESTING
-        child.environment?["LLVM_PROFILE_FILE"] = ProcessInfo.processInfo.environment["LLVM_PROFILE_FILE"]
-      #endif
-      child.standardInput = pipe
-      child.standardOutput = output
-      child.standardError = FileHandle.nullDevice
-      try child.run()
-      filter = child
-      proc.standardOutput = pipe
-    } else {
-      proc.standardOutput = output
-    }
-    defer {
-      if let filter, filter.isRunning { filter.terminate() }
-    }
-    proc.standardError = FileHandle.nullDevice
-    if let input {
-      guard input.count < 4096 else { throw VaultError.invalid }
-      // Feed a single line via anonymous stdin. There is no password file on disk.
-      let pipe = Pipe()
-      try pipe.fileHandleForWriting.write(contentsOf: input)
-      try pipe.fileHandleForWriting.close()
-      proc.standardInput = pipe
-    } else {
-      proc.standardInput = FileHandle.nullDevice
-    }
-    try proc.run()
-    let stop = DispatchWorkItem { [weak proc, weak filter] in
-      if let filter, filter.isRunning { filter.terminate() }
-      guard let proc, proc.isRunning else { return }
-      proc.terminate()
-    }
-    DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: stop)
-    defer { stop.cancel() }
-    let data: Data
-    do { data = try readBounded(output.fileHandleForReading) } catch {
-      if proc.isRunning { proc.terminate() }
-      throw error
-    }
-    if let filter {
-      filter.waitUntilExit()
-      if filter.terminationStatus != 0 {
-        if proc.isRunning { proc.terminate() }
-        throw VaultError.invalid
-      }
-    }
-    proc.waitUntilExit()
-    guard proc.terminationReason == .exit else { throw VaultError.timeout }
-    guard proc.terminationStatus == 0 else { throw VaultError.failed }
-    return data
+    return try CLIRequest().run(executable, arguments + ["--nointeraction", "--raw"], environment: env,
+      directory: directory, timeout: timeout, input: input, filterItems: arguments == ["list", "items"])
   }
 
   struct Status: Decodable {
@@ -311,7 +271,8 @@ final class Bitwarden {
   }
 
   func value(_ field: Field, of entry: Entry, key: String) throws -> String {
-    var raw = try run(["get", field.rawValue, entry.id.uuidString.lowercased()], session: key)
+    guard entry.onePasswordVault == nil, let id = UUID(uuidString: entry.id) else { throw VaultError.invalid }
+    var raw = try run(["get", field.rawValue, id.uuidString.lowercased()], session: key)
     defer { raw.resetBytes(in: 0..<raw.count) }
     // bw writes the exact value to a non-TTY, including any intentional whitespace.
     guard let value = String(data: raw, encoding: .utf8), !value.isEmpty else {

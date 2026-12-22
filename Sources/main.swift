@@ -9,13 +9,25 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   private let shortcut = Shortcut()
   let panel = VaultPanel()
   private let cli: Bitwarden
+  private let op: OnePassword
+  private let defaults: UserDefaults
+  private var includesOnePassword: Bool {
+    get { defaults.bool(forKey: "includeOnePassword") }
+    set { defaults.set(newValue, forKey: "includeOnePassword") }
+  }
+  private var opRequest: CLIRequest?
   private let clipboard: Clipboard
   private let touch: TouchID
   private var account: UUID?
   private var manual = false
   private var saveFailed = false
   let remember = NSButton(checkboxWithTitle: "Usar Touch ID en esta Mac", target: nil, action: nil)
-  init(cli: Bitwarden = Bitwarden(), clipboard: Clipboard = Clipboard(), touch: TouchID? = nil) {
+  init(
+    cli: Bitwarden = Bitwarden(), clipboard: Clipboard = Clipboard(), touch: TouchID? = nil,
+    op: OnePassword = OnePassword(), defaults: UserDefaults = .standard
+  ) {
+    self.op = op
+    self.defaults = defaults
     self.touch = touch ?? TouchID(directory: cli.directory)
     self.cli = cli
     self.clipboard = clipboard
@@ -231,7 +243,12 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     }
   }
   func windowDidResignKey(_ notification: Notification) {
-    if panel.isVisible && auth == nil { hide() }
+    guard panel.isVisible, auth == nil else { return }
+    // The 1Password authorization dialog can take focus. Conceal the panel until it returns.
+    if opRequest != nil {
+      body.isHidden = true
+      hint.isHidden = true
+    } else { hide() }
   }
   private func clearView() {
     panel.makeFirstResponder(nil)
@@ -263,6 +280,10 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     checking = false
     auth?.invalidate()
     auth = nil
+    opRequest?.cancel()
+    opRequest = nil
+    body.isHidden = false
+    hint.isHidden = false
     clearView()
   }
   func hide() {
@@ -572,23 +593,116 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
               : "No se pudo leer la bóveda. Volvé a conectarte.", error: true)
           return
         }
-        self.showEntries(result, vault: previousVault, folder: previousFolder)
-        if self.saveFailed {
-          self.saveFailed = false
-          self.message("No se pudo configurar Touch ID. Revisá las opciones.", error: true)
-        } else if result.incomplete {
-          self.message("Faltan nombres de bóvedas o carpetas. Probá sincronizar.", error: true)
-        } else if sync { self.message("Sincronización completa.") }
+        self.loadProviders(result, vault: previousVault, folder: previousFolder, query: "", sync: sync)
       }
     }
   }
-  private func showEntries(_ records: VaultIndex, vault: VaultScope, folder: FolderScope) {
+
+  @objc func toggleOnePassword() {
+    guard !busy, !checking else { return }
+    includesOnePassword.toggle()
+    guard showingVault else {
+      if panel.isVisible {
+        message(includesOnePassword ? "Al desbloquear también se consultará 1Password." : "Solo Bitwarden.")
+      }
+      return
+    }
+    var records = index
+    records.entries.removeAll { $0.onePasswordVault != nil }
+    records.onePasswordVaults.removeAll()
+    loadProviders(records, vault: vault, folder: folder, query: search.stringValue, sync: false)
+  }
+
+  private func loadProviders(
+    _ bitwarden: VaultIndex, vault: VaultScope, folder: FolderScope, query: String, sync: Bool
+  ) {
+    func display(_ records: VaultIndex, warning: String? = nil) {
+      showEntries(records, vault: vault, folder: folder, query: query)
+      if saveFailed {
+        saveFailed = false
+        message("No se pudo configurar Touch ID. Revisá las opciones.", error: true)
+      } else if let warning {
+        message(warning, error: true)
+      } else if records.incomplete {
+        message("Faltan nombres de bóvedas o carpetas. Probá sincronizar.", error: true)
+      } else if sync { message("Sincronización completa.") }
+    }
+    guard includesOnePassword else { display(bitwarden); return }
+    clearView()
+    message("Consultando a 1Password…")
+    let title = label("Esperando a 1Password", 21, .semibold)
+    title.alignment = .center
+    body.put(title, 20, 182, 450, 32)
+    let skip = button("Continuar solo con Bitwarden", #selector(skipOnePassword))
+    body.put(skip, 100, 115, 290, 36)
+    withOnePassword({ try $0.entries(request: $1) }) { result in
+      switch result {
+      case .success(let entries):
+        var records = bitwarden
+        records.addOnePassword(entries)
+        display(records)
+      case .failure(is CancellationError):
+        display(bitwarden, warning: "Solo Bitwarden por ahora. Pulsá ⌘R para volver a intentar.")
+      case .failure(VaultError.missing):
+        display(bitwarden, warning: "Falta la CLI de 1Password. Instalá 1password-cli y pulsá ⌘R.")
+      case .failure:
+        display(bitwarden, warning: "1Password no disponible. Revisá la integración con la CLI y pulsá ⌘R.")
+      }
+    }
+  }
+
+  @objc func skipOnePassword() {
+    opRequest?.cancel()
+  }
+
+  private func withOnePassword<T>(
+    _ read: @escaping (OnePassword, CLIRequest) throws -> T,
+    completion: @escaping (Result<T, Error>) -> Void
+  ) {
+    busy = true
+    let request = CLIRequest()
+    opRequest = request
+    DispatchQueue.global(qos: .userInitiated).async { [weak self, op] in
+      let result = Result { try read(op, request) }
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.opRequest === request else { return }
+        self.opRequest = nil
+        self.busy = false
+        guard self.sessionUntil > Date() else { self.lock(); return }
+        if self.body.isHidden {
+          let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
+          guard NSApp.isActive || front.hasPrefix("com.1password.") else { self.hide(); return }
+          NSApp.activate(ignoringOtherApps: true)
+          self.panel.makeKeyAndOrderFront(nil)
+          self.body.isHidden = false
+          self.hint.isHidden = false
+        }
+        completion(request.isCancelled ? .failure(CancellationError()) : result)
+      }
+    }
+  }
+
+  private func showEntries(_ records: VaultIndex, vault: VaultScope, folder: FolderScope, query: String) {
     clearView()
     index = records
+    search.stringValue = query
     vaultPicker.addChoice("Todas las bóvedas", VaultScope.all, symbol: "square.stack")
+    if !index.onePasswordVaults.isEmpty {
+      vaultPicker.addChoice("Bitwarden", VaultScope.bitwarden, symbol: "shield")
+    }
     vaultPicker.addChoice("Mi bóveda", VaultScope.personal, symbol: "person")
     for (id, name) in organizations {
       vaultPicker.addChoice(name, VaultScope.organization(id), symbol: "building.2")
+    }
+    if !index.onePasswordVaults.isEmpty {
+      vaultPicker.menu?.addItem(.separator())
+      vaultPicker.addChoice("1Password", VaultScope.onePassword(nil), symbol: "key")
+      let vaults = index.onePasswordVaults.sorted {
+        $0.value.localizedStandardCompare($1.value) == .orderedAscending
+      }
+      for (id, name) in vaults {
+        vaultPicker.addChoice("1Password · " + name, VaultScope.onePassword(id), symbol: "lock", depth: 1)
+      }
     }
     vaultPicker.restoreChoice(vault)
     loadFolders(selected: self.vault == vault ? folder : .all)
@@ -617,8 +731,15 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   private func loadFolders(selected: FolderScope) {
     folderPicker.removeAllItems()
     folderPicker.addChoice("Todas las carpetas", FolderScope.all, symbol: "folder")
+    folderPicker.isEnabled = !vault.onlyOnePassword
+    if vault.onlyOnePassword {
+      folderPicker.restoreChoice(FolderScope.all)
+      return
+    }
     folderPicker.addChoice("Sin carpeta personal", FolderScope.unfiled, symbol: "tray")
-    for (id, name) in organizations where vault.includes(id) {
+    for (id, name) in organizations
+      where vault == .all || vault == .bitwarden || vault == .organization(id)
+    {
       if let shared = index.collections[id] {
         folderPicker.addFolders(shared, heading: "Compartidas · " + name, organization: id)
       }
@@ -638,7 +759,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   func controlTextDidChange(_ n: Notification) { if showingVault { filter() } }
   private func filter() {
     let scope = vault, location = folder, query = search.stringValue
-    let entries = index.entries.filter { scope.includes($0.organizationId) && location.includes($0) }
+    let entries = index.entries.filter { scope.includes($0) && location.includes($0) }
     filtered = entries.filter { $0.matches(query) }
     table.reloadData()
     if !filtered.isEmpty {
@@ -665,7 +786,16 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     cell.put(icon, 6, 10, 22, 24)
     let title = label(entry.title, 14, .medium)
     var titleWidth: CGFloat = 386
-    if vault == .all, let id = entry.organizationId, let name = index.organizations[id] {
+    let organization = entry.organizationId.flatMap { index.organizations[$0] }
+    let source: String?
+    if let origin = entry.onePasswordVault {
+      source = "1Password · " + origin.name
+    } else if !index.onePasswordVaults.isEmpty {
+      source = "Bitwarden" + (organization.map { " · " + $0 } ?? "")
+    } else {
+      source = vault == .all ? organization : nil
+    }
+    if let name = source {
       let owner = label(name, 12, .regular, .secondaryLabelColor)
       owner.alignment = .right
       let width = min(ceil(owner.intrinsicContentSize.width) + 10, 155)
@@ -696,37 +826,42 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     folderPicker.isEnabled = false
     search.isEnabled = false
     table.isEnabled = false
-    message("Consultando a Bitwarden…")
-    let id = serial
-    worker.async { [weak self, cli] in
-      let value = try? cli.value(field, of: entry, key: key)
-      DispatchQueue.main.async { [weak self] in
-        guard let self, self.serial == id, self.showingVault else { return }
-        self.busy = false
-        self.vaultPicker.isEnabled = true
-        self.folderPicker.isEnabled = true
-        self.search.isEnabled = true
-        self.table.isEnabled = true
-        self.actions.forEach { $0.isEnabled = true }
-        self.panel.makeFirstResponder(self.search)
-        guard self.sessionUntil > Date() else {
-          self.lock()
-          return
+    func finish(_ value: String?) {
+      guard showingVault, sessionUntil > Date() else { lock(); return }
+      busy = false
+      vaultPicker.isEnabled = true
+      folderPicker.isEnabled = !vault.onlyOnePassword
+      search.isEnabled = true
+      table.isEnabled = true
+      actions.forEach { $0.isEnabled = true }
+      panel.makeFirstResponder(search)
+      guard let value else {
+        message(
+          field == .totp
+            ? "TOTP no disponible. Revisá el acceso y tu plan."
+            : "Dato no disponible. Probá sincronizar.", error: true)
+        return
+      }
+      let title: String
+      switch field {
+      case .username: title = "Usuario copiado"
+      case .password: title = "Contraseña copiada"
+      case .totp: title = "Código copiado"
+      }
+      copy(value, success: title)
+    }
+    if entry.onePasswordVault != nil {
+      message("Consultando a 1Password…")
+      withOnePassword({ try $0.value(field, of: entry, request: $1) }) { finish(try? $0.get()) }
+    } else {
+      message("Consultando a Bitwarden…")
+      let id = serial
+      worker.async { [self, cli] in
+        let value = try? cli.value(field, of: entry, key: key)
+        DispatchQueue.main.async {
+          guard self.serial == id else { return }
+          finish(value)
         }
-        guard let value else {
-          self.message(
-            field == .totp
-              ? "TOTP no disponible. Revisá el acceso y tu plan."
-              : "Dato no disponible. Probá sincronizar.", error: true)
-          return
-        }
-        let title: String
-        switch field {
-        case .username: title = "Usuario copiado"
-        case .password: title = "Contraseña copiada"
-        case .totp: title = "Código copiado"
-        }
-        self.copy(value, success: title)
       }
     }
   }
@@ -759,6 +894,8 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     row("Generar y copiar contraseña", #selector(generate), "g", enabled: !busy && !checking)
     row("Bloquear ahora", #selector(lock), "l", enabled: session != nil)
     menu.addItem(.separator())
+    row("Incluir 1Password", #selector(toggleOnePassword), enabled: !busy && !checking)
+    menu.items.last?.state = includesOnePassword ? .on : .off
     row("Comprobar conexión", #selector(check), enabled: !busy && panel.isVisible && session == nil)
     if touch.saved {
       row("Desactivar Touch ID y bloquear", #selector(disableTouch), enabled: !busy && !checking)
