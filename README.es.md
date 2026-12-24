@@ -80,6 +80,7 @@ Los atajos locales requieren que el panel esté activo. El generador copia una c
 - Al ocultar el panel se descarta el índice. Con la opción activada también se descarta la clave en memoria. Tras cinco minutos, al bloquear la pantalla, suspender la Mac o pulsar ⌘L, Cerrojo se bloquea y conserva la sesión cifrada. La sesión de la CLI sigue vigente y una copia expuesta de su clave seguiría funcionando hasta que se revoque.
 - **Sin guardar la sesión**, Touch ID solo permite volver durante los cinco minutos posteriores al desbloqueo. Sin biometría, ocultar el panel bloquea la sesión. La suspensión y el bloqueo de pantalla o manual revocan la sesión temporal.
 - Las copias se marcan como confidenciales, transitorias y locales. Se limpian a los 30 segundos si el contenido no cambió. Otros programas con acceso al portapapeles podrían conservarlas. Evitá usar un gestor de historial que ignore esas marcas.
+- Hacé clic derecho en el ícono de la barra de menús y elegí **Abrir al iniciar sesión** para que Cerrojo se inicie en la barra de menús cuando ingreses a tu Mac. Si macOS requiere aprobación, volvé a elegir la opción para abrir Ajustes del Sistema.
 - **Ver última versión en GitHub…** bloquea la bóveda y abre la página de descargas en el navegador. Las actualizaciones se instalan manualmente.
 
 ## Verificar la descarga
@@ -87,7 +88,7 @@ Los atajos locales requieren que el panel esté activo. El generador copia una c
 Guardá el ZIP y los archivos correspondientes `.zip.sig` y `.zip.sha256` en Descargas. Desde una copia de confianza de este repositorio, ejecutá estos comandos con el nombre del ZIP que descargaste. Se comprueba la firma Ed25519 con la clave pública de `Info.plist`. El segundo comando comprueba la suma SHA-256.
 
 ```sh
-archive="$HOME/Downloads/Cerrojo-1.2.0-arm64.zip"
+archive="$HOME/Downloads/Cerrojo-1.3.0-arm64.zip"
 swift Tools/verify.swift "$archive" "$archive.sig"
 (cd "$HOME/Downloads" && shasum -a 256 -c "$archive.sha256")
 ```

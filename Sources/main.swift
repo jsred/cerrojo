@@ -1,5 +1,6 @@
 import AppKit
 import LocalAuthentication
+import ServiceManagement
 
 final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableViewDelegate,
   NSTableViewDataSource, NSSearchFieldDelegate
@@ -896,6 +897,8 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     menu.addItem(.separator())
     row("Incluir 1Password", #selector(toggleOnePassword), enabled: !busy && !checking)
     menu.items.last?.state = includesOnePassword ? .on : .off
+    row("Abrir al iniciar sesión", #selector(toggleLoginItem))
+    menu.items.last?.state = SMAppService.mainApp.menuState
     row("Comprobar conexión", #selector(check), enabled: !busy && panel.isVisible && session == nil)
     if touch.saved {
       row("Desactivar Touch ID y bloquear", #selector(disableTouch), enabled: !busy && !checking)
@@ -906,6 +909,26 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     row("Ver última versión en GitHub…", #selector(checkUpdates), enabled: !busy && !checking)
     row("Salir de Cerrojo", #selector(quit), "q")
     menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY), in: sender)
+  }
+  @objc private func toggleLoginItem() {
+    let alert = NSAlert()
+    alert.messageText = "No se pudo cambiar el inicio automático de Cerrojo"
+    do {
+      switch try SMAppService.mainApp.toggleRegistration() {
+      case .enabled, .notRegistered: return
+      case .requiresApproval:
+        sleepLock()
+        SMAppService.openSystemSettingsLoginItems()
+        return
+      case .notFound:
+        alert.informativeText = "macOS no encontró Cerrojo. Probá abrir la app desde Aplicaciones."
+      @unknown default:
+        alert.informativeText = "macOS no pudo confirmar el estado del ítem de inicio."
+      }
+    } catch {
+      alert.informativeText = error.localizedDescription
+    }
+    alert.runModal()
   }
   @objc func checkUpdates() {
     sleepLock()

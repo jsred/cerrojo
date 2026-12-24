@@ -5,6 +5,7 @@ import AppKit
     IndexFilter.runIfNeeded()
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.accessory)
+    try loginItemTests()
     let fm = FileManager.default
     let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? fm.removeItem(at: folder) }

@@ -74,6 +74,7 @@ Only ⌃⌥B is global. The generator does not save passwords. Keep the official
 - Hiding the panel clears the index. With persistent Touch ID enabled, it also drops the in-memory session key. After five minutes, sleep, screen lock or ⌘L, Cerrojo locks and retains the encrypted session. The underlying CLI session remains valid, so an exposed copy of the key would still work until revoked.
 - **Without persistence**, Touch ID can resume the in-memory session for up to five minutes. Without biometrics, hiding the panel locks it. Sleep, screen lock and manual lock revoke the temporary session.
 - Clipboard entries are marked concealed, transient and local. Cerrojo clears them after 30 seconds if the clipboard has not changed. Clipboard managers may retain copies.
+- Right-click the menu bar icon and select **Abrir al iniciar sesión** to start Cerrojo in the menu bar when you log in. If macOS needs approval, select the option again to open System Settings.
 - **Ver última versión en GitHub…** locks the vault and opens the releases page in your browser. You install updates manually.
 
 ## Verify a download
@@ -81,7 +82,7 @@ Only ⌃⌥B is global. The generator does not save passwords. Keep the official
 Save the ZIP and its matching `.zip.sig` and `.zip.sha256` files in Downloads. From a trusted checkout of this repository, run the following with the downloaded filename. This checks the Ed25519 signature using the public key in `Info.plist`. The second command checks the SHA-256 checksum.
 
 ```sh
-archive="$HOME/Downloads/Cerrojo-1.2.0-arm64.zip"
+archive="$HOME/Downloads/Cerrojo-1.3.0-arm64.zip"
 swift Tools/verify.swift "$archive" "$archive.sig"
 (cd "$HOME/Downloads" && shasum -a 256 -c "$archive.sha256")
 ```
