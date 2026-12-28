@@ -1,6 +1,6 @@
 import Foundation
 
-// One command per request. Locking the panel can race the worker starting the CLI.
+// One command at a time. Cancellation also stops subsequent commands in a refresh.
 final class CLIRequest {
   private let lock = NSLock()
   private var cancelled = false
@@ -54,13 +54,13 @@ final class CLIRequest {
       if let filter, filter.isRunning { filter.terminate() }
     }
     proc.standardError = FileHandle.nullDevice
-    if let input {
-      guard input.count < 4096 else { throw VaultError.invalid }
-      // Feed a single line via anonymous stdin. There is no password file on disk.
-      let pipe = Pipe()
-      try pipe.fileHandleForWriting.write(contentsOf: input)
-      try pipe.fileHandleForWriting.close()
-      proc.standardInput = pipe
+    let stdin = input.map { _ in Pipe() }
+    if let stdin {
+      // The CLI may exit or be cancelled before consuming a long note.
+      guard fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else {
+        throw VaultError.failed
+      }
+      proc.standardInput = stdin
     } else {
       proc.standardInput = FileHandle.nullDevice
     }
@@ -76,6 +76,14 @@ final class CLIRequest {
     }
     DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: stop)
     defer { stop.cancel() }
+    if let writer = stdin?.fileHandleForWriting, let input {
+      // Drain stdout concurrently. Either stream can exceed the pipe buffer.
+      DispatchQueue.global(qos: .userInitiated).async {
+        defer { try? writer.close() }
+        do { try writer.write(contentsOf: input) }
+        catch { if proc.isRunning { proc.terminate() } }
+      }
+    }
     let data: Data
     do { data = try readBounded(output.fileHandleForReading) } catch {
       if proc.isRunning { proc.terminate() }

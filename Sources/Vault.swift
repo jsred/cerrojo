@@ -6,6 +6,7 @@ enum VaultError: Error {
 
 struct Entry: Equatable, Codable {
   let id: String
+  let category: String
   let title: String
   let username: String
   let domains: [String]
@@ -13,6 +14,10 @@ struct Entry: Equatable, Codable {
   let organizationId, folderId: UUID?
   let collectionIds: [UUID]
   var onePasswordVault: OnePassword.Vault?
+
+  var isLogin: Bool { category == ItemKind.login.category }
+  var typeName: String { ItemKind.name(for: category) }
+  var symbol: String { ItemKind.allCases.first { $0.category == category }?.symbol ?? "doc.text" }
 
   static func precedes(_ a: Entry, _ b: Entry) -> Bool {
     a.favorite != b.favorite
@@ -24,7 +29,7 @@ struct Entry: Equatable, Codable {
   }
 
   func matches(_ text: String) -> Bool {
-    let fields = [title, username] + domains
+    let fields = [title, username, typeName, category.replacingOccurrences(of: "_", with: " ")] + domains
     return text.split(whereSeparator: \.isWhitespace).allSatisfy { term in
       fields.contains { $0.localizedStandardContains(String(term)) }
     }
@@ -49,13 +54,15 @@ struct Entry: Equatable, Codable {
 
   static func decode(_ data: Data) throws -> [Entry] {
     try JSONDecoder().decode([Record].self, from: data).compactMap { r -> Entry? in
-      guard r.type == 1, r.reprompt == 0, let id = r.id, let login = r.login,
+      guard let type = r.type, let kind = ItemKind(rawValue: type), kind != .password,
+        r.reprompt == 0, let id = r.id, kind != .login || r.login != nil,
         r.deletedDate == nil, r.archivedDate == nil
       else { return nil }
-      let domains = (login.uris ?? []).compactMap { $0.uri.flatMap(domain) }
+      let login = kind == .login ? r.login : nil
+      let domains = (login?.uris ?? []).compactMap { $0.uri.flatMap(domain) }
       return Entry(
-        id: id.uuidString, title: r.name?.isEmpty == false ? r.name! : domains.first ?? "Sin título",
-        username: login.username ?? "", domains: domains, favorite: r.favorite == true,
+        id: id.uuidString, category: kind.category, title: r.name?.isEmpty == false ? r.name! : domains.first ?? "Sin título",
+        username: login?.username ?? "", domains: domains, favorite: r.favorite == true,
         organizationId: r.organizationId, folderId: r.folderId, collectionIds: r.collectionIds ?? [])
     }.sorted(by: precedes)
   }
@@ -108,11 +115,11 @@ struct VaultIndex {
   var incomplete = false
   var onePasswordVaults = [String: String]()
 
-  mutating func addOnePassword(_ logins: [Entry]) {
-    for entry in logins {
+  mutating func addOnePassword(_ items: [Entry]) {
+    for entry in items {
       if let vault = entry.onePasswordVault { onePasswordVaults[vault.id] = vault.name }
     }
-    entries.append(contentsOf: logins)
+    entries.append(contentsOf: items)
     entries.sort(by: Entry.precedes)
   }
 }
@@ -155,7 +162,7 @@ enum Generator {
   }
 }
 
-enum Field: String { case username, password, totp }
+enum Field: String, Codable { case username, password, totp }
 
 final class Bitwarden {
   static let path = "/opt/homebrew/bin/bw"
@@ -172,7 +179,8 @@ final class Bitwarden {
     self.timeout = timeout
   }
 
-  private func run(_ arguments: [String], session: String? = nil, input: Data? = nil) throws -> Data
+  private func run(_ arguments: [String], session: String? = nil, input: Data? = nil,
+    request: CLIRequest = CLIRequest()) throws -> Data
   {
     guard FileManager.default.isExecutableFile(atPath: executable.path) else {
       throw VaultError.missing
@@ -182,7 +190,7 @@ final class Bitwarden {
       attributes: [.posixPermissions: 0o700])
     var env = ["BITWARDENCLI_APPDATA_DIR": directory.path]
     env["BW_SESSION"] = session
-    return try CLIRequest().run(executable, arguments + ["--nointeraction", "--raw"], environment: env,
+    return try request.run(executable, arguments + ["--nointeraction", "--raw"], environment: env,
       directory: directory, timeout: timeout, input: input, filterItems: arguments == ["list", "items"])
   }
 
@@ -204,7 +212,7 @@ final class Bitwarden {
   }
 
   func unlock(_ password: Data) throws -> String {
-    guard !password.isEmpty, !password.contains(10), !password.contains(13) else {
+    guard !password.isEmpty, password.count < 4095, !password.contains(10), !password.contains(13) else {
       throw VaultError.invalid
     }
     var raw = try run(["unlock", "--passwordfile", "/dev/stdin"], input: password + [10])
@@ -270,8 +278,15 @@ final class Bitwarden {
     return index
   }
 
-  func value(_ field: Field, of entry: Entry, key: String) throws -> String {
+  func details(of entry: Entry, key: String, request: CLIRequest) throws -> [DetailField] {
     guard entry.onePasswordVault == nil, let id = UUID(uuidString: entry.id) else { throw VaultError.invalid }
+    var raw = try run(["get", "item", id.uuidString.lowercased()], session: key, request: request)
+    defer { raw.resetBytes(in: 0..<raw.count) }
+    return try DetailField.bitwarden(raw, entry: entry)
+  }
+
+  func value(_ field: Field, of entry: Entry, key: String) throws -> String {
+    guard entry.isLogin, entry.onePasswordVault == nil, let id = UUID(uuidString: entry.id) else { throw VaultError.invalid }
     var raw = try run(["get", field.rawValue, id.uuidString.lowercased()], session: key)
     defer { raw.resetBytes(in: 0..<raw.count) }
     // bw writes the exact value to a non-TTY, including any intentional whitespace.
@@ -279,6 +294,31 @@ final class Bitwarden {
       throw VaultError.noValue
     }
     return value
+  }
+
+  func create(_ item: NewItem, key: String, request: CLIRequest) throws -> String {
+    struct Receipt: Decodable {
+      let id: UUID
+      let type: Int
+      let organizationId, folderId: UUID?
+      let collectionIds: [UUID]?
+    }
+    var data = try item.bitwardenInput()
+    defer { data.resetBytes(in: 0..<data.count) }
+    var raw = try run(["create", "item"], session: key, input: data, request: request)
+    defer { raw.resetBytes(in: 0..<raw.count) }
+    let receipt = try JSONDecoder().decode(Receipt.self, from: raw)
+    guard receipt.type == item.kind.rawValue else { throw VaultError.failed }
+    switch item.destination {
+    case .personal(let folder):
+      guard receipt.organizationId == nil, receipt.folderId == folder else { throw VaultError.failed }
+    case .collection(let org, let collection):
+      guard receipt.organizationId == org, receipt.collectionIds?.contains(collection) == true else {
+        throw VaultError.failed
+      }
+    case .onePassword: throw VaultError.invalid
+    }
+    return receipt.id.uuidString
   }
 
   func lock() throws { _ = try run(["lock"]) }

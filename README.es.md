@@ -2,7 +2,7 @@
 
 <p align="center"><img src="assets/icon.svg" width="88" height="88" alt="Cerrojo"></p>
 <h1 align="center">Cerrojo</h1>
-<p align="center">Buscá accesos de Bitwarden y 1Password desde la barra de menús de tu Mac.</p>
+<p align="center">Buscá accesos, notas y tarjetas de Bitwarden y 1Password desde la barra de menús de tu Mac.</p>
 <p align="center">
   <a href="https://github.com/jsred/cerrojo/releases/latest"><strong>Descargar para macOS</strong></a>
   · Apple Silicon · macOS 14 o posterior · <a href="LICENSE">MIT</a>
@@ -10,11 +10,11 @@
 
 <p align="center"><img src="assets/panel.png" width="490" alt="Accesos ficticios de Bitwarden y 1Password en una sola lista, con el gestor indicado junto a cada resultado."></p>
 
-Presioná **Control + Opción + B**, escribí parte del nombre, usuario o dominio y pulsá **Retorno** para copiar la contraseña. Los favoritos aparecen primero.
+Presioná **Control + Opción + B**, buscá un elemento y pulsá **⌘I** para verlo. En los inicios de sesión, **Retorno** copia la contraseña. Los favoritos aparecen primero.
 
 **Necesitás Bitwarden.** Si también usás 1Password, [sumalo a la misma búsqueda](#buscar-también-en-1password) después de conectar Bitwarden.
 
-Cerrojo es un cliente independiente de solo lectura, hecho con Swift y AppKit.
+Cerrojo es un cliente independiente hecho con Swift y AppKit.
 
 > [!IMPORTANT]
 > Es un proyecto experimental sin auditoría de seguridad independiente. La app tiene firma ad hoc y Apple no la ha notarizado. Revisá el código y los [límites de seguridad](#seguridad-y-límites). Probala primero con una cuenta de prueba.
@@ -43,41 +43,85 @@ La integración usa un perfil de la CLI separado de la app, la extensión y la c
 
 1. Conectá Bitwarden como se indica arriba. Instalá 1Password para Mac. Para instalar su CLI oficial, ejecutá `brew install --cask 1password-cli`.
 2. Abrí y desbloqueá 1Password. En **Ajustes → Desarrollador**, [activá la integración con la CLI](https://developer.1password.com/docs/cli/app-integration/). Si tenés varias cuentas, elegí una con `op signin` en Terminal.
-3. En Cerrojo, activá **⋯ → Incluir 1Password**. Al desbloquear Bitwarden, autorizá la consulta en 1Password cuando te lo pida. Cerrojo recuerda la opción.
+3. Con Cerrojo desbloqueado, activá **⋯ → Incluir 1Password** y autorizá la primera carga. Si ya está activado, pulsá **Cargar 1Password** cuando quieras incluir sus resultados.
 
-**Todas las bóvedas** reúne los accesos de ambos gestores e indica el origen de cada resultado. Podés filtrar por gestor o bóveda. Las carpetas se aplican solo a Bitwarden. Si 1Password no responde, elegí **Continuar solo con Bitwarden** y reintentá con **⌘R**. Para dejar de consultarlo, desmarcá **Incluir 1Password**.
+**Abrir Cerrojo y buscar no inicia una consulta a 1Password.** Una vez cargada la lista, podés volver a buscar con la huella de Cerrojo mientras siga vigente la misma sesión. En consulta directa, la fecha junto al botón **Actualizar 1Password** indica la última carga. Usá ese botón si cambiaste de cuenta o modificaste elementos en otro dispositivo. En ese modo, tras reiniciar Cerrojo o cambiar de sesión, volvé a pulsar **Cargar 1Password** para ver la lista completa.
 
-Cerrojo busca `op` en `/opt/homebrew/bin/op` y `/usr/local/bin/op`. Solo lista elementos de tipo *Login* de la cuenta seleccionada y consulta el campo elegido por identificador al copiar. La app de 1Password gestiona la autorización. Cerrojo no guarda su contraseña ni su sesión. Ocultar o bloquear Cerrojo descarta el índice de ambos gestores. Bloquear o cerrar sesión en Cerrojo no cierra la sesión de 1Password.
+Con la integración de escritorio, al cargar o actualizar la lista, abrir, copiar o crear un elemento, 1Password puede pedirte [autorización independiente](https://www.1password.dev/cli/app-integration-security).
 
-## Uso
+**Todas las bóvedas** reúne los elementos de ambos gestores e indica el origen de cada resultado. Podés filtrar por gestor o bóveda. Las carpetas se aplican solo a Bitwarden. Si 1Password no responde, elegí **Continuar solo con Bitwarden** y reintentá con **⌘R**. Para excluirlo de la búsqueda, desmarcá **Incluir 1Password**.
 
-En **Todas las bóvedas**, elegí **Mi bóveda** para ver tus accesos personales o seleccioná una organización. En **Todas las carpetas**, elegí una carpeta personal o compartida. Las subcarpetas aparecen con su ruta completa, por ejemplo, `Equipo/Apps`. Cada carpeta muestra solo los accesos que contiene directamente.
+Cerrojo busca `op` en `/opt/homebrew/bin/op` y `/usr/local/bin/op`. Lista los elementos de la cuenta seleccionada y los consulta por identificador al abrirlos. En el modo predeterminado, la app de 1Password gestiona la autorización y Cerrojo no recibe la sesión. Al ocultar o bloquear el panel se descartan los datos descifrados. Se conserva en memoria una copia cifrada del índice de búsqueda de 1Password, vinculada a la cuenta y sesión de Bitwarden. Incluye títulos, tipos, bóvedas, identificadores, favoritos y, para los accesos, usuarios y dominios. No contiene contraseñas, números de tarjeta ni el contenido de las notas. Esos metadatos pueden seguir apareciendo en Cerrojo aunque bloquees 1Password. Para borrar la copia, desmarcá **Incluir 1Password** o salí de Cerrojo. Bloquear o cerrar sesión en Cerrojo no cierra la sesión de 1Password.
+
+### Elegir cómo acceder a 1Password
+
+Con **Incluir 1Password** activado y el panel desbloqueado, entrá en **⋯ → Acceso a 1Password**.
+
+- **Consulta directa** es el modo inicial. Cerrojo pide a 1Password los datos al abrir o copiar un elemento.
+- **Caché cifrada · Todos los elementos** guarda automáticamente los elementos activos de todas las bóvedas accesibles de la cuenta seleccionada, incluso si estás buscando o filtrando una sola bóveda. Requiere **Usar Touch ID en esta Mac**.
+
+Al activar la caché, autorizá la carga en 1Password. Cerrojo descarga los campos por lotes y guarda los datos necesarios para buscarlos. También incorpora los elementos que crees en 1Password desde Cerrojo al confirmar el guardado. Después podés abrir y copiar los datos locales con la huella de Cerrojo, incluso tras reiniciar la app o vencer la sesión de 1Password. Los archivos adjuntos y las semillas de códigos temporales quedan fuera. Para generar códigos TOTP, crear elementos y sincronizar se sigue consultando a 1Password.
+
+**Las copias pueden quedar desactualizadas.** Siguen disponibles si se bloquea 1Password o cambian tus permisos. Podés ver la fecha de la copia en el detalle. Usá **Actualizar 1Password** o **⌘R** para incorporar altas y cambios externos y quitar elementos que ya no figuran en las bóvedas. Si ya usabas la caché por elemento, actualizá una vez para completarla. Abrir el panel por sí solo no inicia otra descarga. Si se cancela o falla la descarga, la caché anterior se conserva. Si la CLI devuelve solo parte de los elementos solicitados, Cerrojo muestra cuántos pudo guardar.
+
+**Vaciar caché** borra las copias de esta Mac hasta la próxima carga. Volver a consulta directa, cambiar entre la app y el inicio manual, desmarcar **Incluir 1Password**, reemplazar o desactivar la sesión persistente de Touch ID y cerrar sesión en Cerrojo también eliminan las copias anteriores. Los originales siguen en 1Password.
+
+Cerrojo cifra el índice local y los campos por separado con AES-GCM en `cerrojo-1password.sealed`, dentro de su perfil privado de Bitwarden. La clave de caché se obtiene con [HPKE de CryptoKit](https://developer.apple.com/documentation/cryptokit/hpke/recipient/exportsecret%28context%3Aoutputbytecount%3A%29) al recuperar la sesión mediante Touch ID. Se descarta al ocultar o bloquear el panel y nunca se pasa a las CLI.
+
+### Inicio manual de 1Password
+
+Si tu cuenta tiene contraseña y Secret Key, podés usar el [inicio manual de 1Password](https://www.1password.dev/cli/sign-in-manually). Instalá la CLI oficial y, con Cerrojo desbloqueado, elegí **⋯ → 1Password sin huella…**. No hace falta cambiar la configuración de la app de 1Password.
+
+1. Confirmá en Terminal y seguí las indicaciones de la CLI. La primera vez te pedirá la dirección de inicio de sesión, el correo, la Secret Key y la contraseña de 1Password.
+2. Volvé a abrir Cerrojo antes de cinco minutos y pulsá **Cargar 1Password**. La huella de Cerrojo sigue protegiendo el panel. Podés copiar, ver y crear elementos sin una segunda huella mientras dure la sesión.
+3. Tras 30 minutos sin usar la CLI, al salir de Cerrojo o al cambiar la sesión de Bitwarden, usá **Conectar 1Password** para volver a iniciar sesión. Para cambiar de método, elegí **⋯ → Volver a la app de 1Password**.
+
+**Seguridad.** La sesión manual es independiente del bloqueo de la app de 1Password. 1Password recomienda la integración de escritorio porque otros procesos de tu usuario podrían acceder a la sesión manual. La CLI conserva un perfil con datos de la cuenta y la Secret Key en `~/Library/Application Support/Cerrojo/1Password` y gestiona la sesión cifrada en disco. Cerrojo recibe el token por una tubería, lo transfiere cifrado al panel y lo mantiene cifrado en memoria, vinculado a tu cuenta y sesión de Bitwarden. Solo se lo pasa a la CLI al usar 1Password. Desactivar la búsqueda o volver a la app descarta el token en Cerrojo y conserva el perfil de la CLI. Si también querés olvidar la cuenta de ese perfil, usá `OP_BIOMETRIC_UNLOCK_ENABLED=false OP_CONFIG_DIR="$HOME/Library/Application Support/Cerrojo/1Password" op account forget --all`.
+
+## Crear elementos
+
+Con el panel desbloqueado, pulsá **+** o **⌘N**. Elegí el proveedor y el tipo de elemento. Revisá **Guardar en** antes de pulsar **Guardar** o **⌘↩**. Podés elegir tu bóveda personal, una carpeta o una colección compartida de Bitwarden, o una bóveda de 1Password. Elegir 1Password en el formulario consulta sus bóvedas aunque lo hayas excluido de la búsqueda.
+
+Ambos proveedores admiten inicios de sesión, notas seguras, tarjetas e identidades. Para las tarjetas podés elegir la marca y guardar crédito, débito o prepaga en un campo personalizado. En 1Password también podés guardar una contraseña suelta. En Bitwarden podés agregar claves SSH y, si tu cuenta y la CLI lo admiten, cuentas bancarias, licencias de conducir y pasaportes.
+
+**Esc** cancela el formulario. Ocultar el panel o bloquearlo descarta el borrador. Si interrumpís un guardado o no recibís confirmación, revisá la bóveda antes de reintentar para evitar duplicados.
+
+## Buscar y ver elementos
+
+Buscá por título o tipo de elemento, por ejemplo, `nota viaje`. Para los inicios de sesión también podés buscar por usuario o dominio. El menú **Todos los tipos** permite filtrar por categoría. El buscador excluye el contenido de las notas, los números de tarjeta, las contraseñas y los campos personalizados.
+
+Pulsá **Ver** o **⌘I** para abrir el detalle. Usá el ojo para mostrar u ocultar un dato y el botón de copia para copiar ese campo. **Esc** vuelve a los resultados y conserva la selección. Los adjuntos se muestran por nombre. Para abrir los archivos, usá la app del proveedor.
+
+En **Todas las bóvedas**, elegí **Mi bóveda** para ver tus elementos personales o seleccioná una organización. En **Todas las carpetas**, elegí una carpeta personal o compartida. Las subcarpetas aparecen con su ruta completa, por ejemplo, `Equipo/Apps`. Cada carpeta muestra solo los elementos que contiene directamente.
 
 Al cambiar de bóveda se conserva el texto de búsqueda y se vuelve a **Todas las carpetas**. Al sincronizar, se mantiene la selección si sigue disponible. Al ocultar o bloquear el panel, se borra la selección.
 
 | Acción | Atajo |
 | --- | --- |
 | Mostrar u ocultar el panel | ⌃⌥B |
-| Buscar por nombre, usuario o dominio | Escribí en el buscador |
+| Buscar por nombre, tipo, usuario o dominio | Escribí en el buscador |
+| Crear un elemento y guardarlo | ⌘N y luego ⌘↩ |
 | Cambiar de resultado | ↑ o ↓ |
-| Copiar contraseña | ↩ o doble clic |
+| Ver el detalle de cualquier elemento | ⌘I |
+| Copiar la contraseña de un inicio de sesión o abrir otro tipo de elemento | ↩ o doble clic |
 | Copiar usuario | ⌘↩ |
 | Copiar código TOTP si está configurado y tu plan lo admite | ⌥↩ |
 | Generar y copiar una contraseña de 24 caracteres | ⌘G o menú de opciones |
-| Sincronizar Bitwarden y actualizar los accesos de 1Password si está activo | ⌘R o flechas circulares |
+| Sincronizar Bitwarden y actualizar los elementos de 1Password si está activo | ⌘R o flechas circulares |
 | Ocultar el panel | Esc |
 | Bloquear y descartar la sesión en memoria | ⌘L |
 | Desconectar la cuenta del perfil de Cerrojo | Menú de opciones → Cerrar sesión de Cerrojo… |
 
-Los atajos locales requieren que el panel esté activo. El generador copia una contraseña y no modifica la bóveda. Guardala donde corresponda antes de que se borre. Los accesos que requieren volver a ingresar la contraseña maestra quedan fuera del buscador. Usá el cliente oficial para esos accesos y para crear o editar elementos, usar passkeys o completar formularios.
+Los atajos locales requieren que el panel esté activo. El generador copia una contraseña y no modifica la bóveda. Guardala donde corresponda antes de que se borre. Los elementos de Bitwarden que requieren volver a ingresar la contraseña maestra quedan fuera del buscador. Usá el cliente oficial para esos elementos y para editar elementos, usar passkeys o completar formularios.
 
 ## Seguridad y límites
 
 - La CLI se ejecuta bajo demanda desde `/opt/homebrew/bin/bw`. No se inicia un servicio HTTP. El perfil de Bitwarden reside en `~/Library/Application Support/Cerrojo/Bitwarden` y permanece conectado entre usos hasta cerrar sesión.
+- Al crear un elemento, Cerrojo envía el contenido del formulario a la CLI elegida por una tubería anónima. La CLI puede devolver el elemento descifrado al confirmar el guardado.
 - La contraseña de desbloqueo viaja a la CLI por una tubería anónima. Cerrojo no guarda la contraseña maestra en disco. La clave de sesión se pasa a la CLI mediante `BW_SESSION` solo en los procesos que la necesitan. Un proceso con privilegios suficientes para inspeccionar memoria o el entorno de otro proceso podría leer esos secretos.
-- La CLI de Bitwarden entrega registros descifrados al listar accesos. Un proceso corto filtra esa salida antes de devolver identificadores, nombres, usuarios, dominios, estado de favorito y referencias a organizaciones y carpetas al panel. Cerrojo consulta los nombres de las organizaciones y carpetas por separado. La contraseña y el TOTP se consultan por identificador para copiar. No hay garantía de borrado físico de todas las copias transitorias en memoria.
+- La CLI de Bitwarden entrega registros descifrados al listar elementos. Un proceso corto filtra esa salida antes de devolver identificadores, tipos, nombres, usuarios, dominios, estado de favorito y referencias a organizaciones y carpetas al panel. Cerrojo consulta los nombres de las organizaciones y carpetas por separado. Al abrir un detalle, Cerrojo pide el elemento por identificador y descarta sus campos cuando volvés a la lista, ocultás el panel o lo bloqueás. Los atajos de copia de los inicios de sesión consultan el campo elegido por separado. No hay garantía de borrado físico de todas las copias transitorias en memoria.
 - **Con Touch ID persistente** se guarda la clave de sesión de la CLI cifrada con HPKE en `cerrojo-session.sealed`, dentro del perfil privado de Cerrojo. La clave de descifrado está protegida por el Secure Enclave de esta Mac y las [huellas registradas al activarla](https://developer.apple.com/documentation/security/secaccesscontrolcreateflags/biometrycurrentset). Cualquier huella de ese conjunto puede autorizar el acceso. Aprobá solo solicitudes que hayas iniciado.
-- Al ocultar el panel se descarta el índice. Con la opción activada también se descarta la clave en memoria. Tras cinco minutos, al bloquear la pantalla, suspender la Mac o pulsar ⌘L, Cerrojo se bloquea y conserva la sesión cifrada. La sesión de la CLI sigue vigente y una copia expuesta de su clave seguiría funcionando hasta que se revoque.
+- Al ocultar el panel se descarta el índice descifrado. Con la opción activada también se descarta la clave en memoria. Tras cinco minutos, al bloquear la pantalla, suspender la Mac o pulsar ⌘L, Cerrojo se bloquea y conserva la sesión cifrada. La sesión de la CLI sigue vigente y una copia expuesta de su clave seguiría funcionando hasta que se revoque.
 - **Sin guardar la sesión**, Touch ID solo permite volver durante los cinco minutos posteriores al desbloqueo. Sin biometría, ocultar el panel bloquea la sesión. La suspensión y el bloqueo de pantalla o manual revocan la sesión temporal.
 - Las copias se marcan como confidenciales, transitorias y locales. Se limpian a los 30 segundos si el contenido no cambió. Otros programas con acceso al portapapeles podrían conservarlas. Evitá usar un gestor de historial que ignore esas marcas.
 - Hacé clic derecho en el ícono de la barra de menús y elegí **Abrir al iniciar sesión** para que Cerrojo se inicie en la barra de menús cuando ingreses a tu Mac. Si macOS requiere aprobación, volvé a elegir la opción para abrir Ajustes del Sistema.
@@ -88,7 +132,7 @@ Los atajos locales requieren que el panel esté activo. El generador copia una c
 Guardá el ZIP y los archivos correspondientes `.zip.sig` y `.zip.sha256` en Descargas. Desde una copia de confianza de este repositorio, ejecutá estos comandos con el nombre del ZIP que descargaste. Se comprueba la firma Ed25519 con la clave pública de `Info.plist`. El segundo comando comprueba la suma SHA-256.
 
 ```sh
-archive="$HOME/Downloads/Cerrojo-1.3.0-arm64.zip"
+archive="$HOME/Downloads/Cerrojo-1.4.0-arm64.zip"
 swift Tools/verify.swift "$archive" "$archive.sig"
 (cd "$HOME/Downloads" && shasum -a 256 -c "$archive.sha256")
 ```
@@ -104,6 +148,6 @@ brew install bitwarden-cli
 open build/Cerrojo.app --args --welcome
 ```
 
-Las pruebas de búsqueda y copia simulan las CLI de Bitwarden y 1Password y usan un portapapeles aislado. La prueba de la CLI oficial de Bitwarden usa un perfil temporal vacío. El comando de compilación genera `build/Cerrojo.app`. [GitHub Actions](https://github.com/jsred/cerrojo/actions/workflows/ci.yml) compila la app y mide la cobertura de las pruebas en macOS. Para preparar un ZIP local, ejecutá `./release.sh prepare`. Las herramientas de Sparkle se usan únicamente para firmar las publicaciones.
+Las pruebas de creación, búsqueda y copia simulan las CLI de Bitwarden y 1Password y usan un portapapeles aislado. La prueba de la CLI oficial de Bitwarden usa un perfil temporal vacío. El comando de compilación genera `build/Cerrojo.app`. [GitHub Actions](https://github.com/jsred/cerrojo/actions/workflows/ci.yml) compila la app y mide la cobertura de las pruebas en macOS. Para preparar un ZIP local, ejecutá `./release.sh prepare`. Las herramientas de Sparkle se usan únicamente para firmar las publicaciones.
 
 [Licencia MIT](LICENSE) · Otros proyectos del autor [Compás](https://github.com/jsred/compas) y [Minuto](https://github.com/jsred/minuto).

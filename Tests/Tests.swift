@@ -30,7 +30,7 @@ import AppKit
     let partial = try mock.index(token, sync: false)
     try fm.removeItem(at: failure)
     precondition(partial.incomplete && partial.entries == entries && partial.folders.count == 1)
-    precondition(entries.count == 3 && entries[0].favorite && entries[1].title == "Código")
+    precondition(entries.count == 5 && entries[0].favorite && entries[1].title == "Código")
     let entry = entries[1]
     precondition(
       entry.matches("codigo demo") && entry.matches("EJEMPLO") && !entry.matches("skip")
@@ -39,6 +39,24 @@ import AppKit
     let name = try mock.value(.username, of: entry, key: token)
     let code = try mock.value(.totp, of: entry, key: token)
     precondition(pw == " demo example " && name == "demo" && code == "020304")
+    let card = entries.first { $0.matches("tarjeta compras") }!
+    let note = entries.first { $0.matches("nota viaje") }!
+    let projection = String(decoding: try JSONEncoder().encode(entries), as: UTF8.self)
+    for secret in ["Reserva privada", "00001111", "Persona de prueba", "9876", "unused"] {
+      precondition(!projection.contains(secret))
+    }
+    let fields = try mock.details(of: card, key: token, request: CLIRequest())
+    precondition(fields.filter(\.concealed).map(\.value) == ["0000111122223333", "012", "9876"])
+    for change in ["reprompt": 1, "type": 3, "archivedDate": "today", "deletedDate": "today",
+                   "id": UUID().uuidString] as [String: Any] {
+      var record: [String: Any] = ["id": note.id, "type": 2, "reprompt": 0, "notes": "hidden"]
+      record[change.key] = change.value
+      do {
+        _ = try DetailField.bitwarden(JSONSerialization.data(withJSONObject: record), entry: note)
+        fatalError("Unexpected detail")
+      } catch VaultError.invalid {}
+    }
+    try creationTests(mock, token)
     try sealTests(mock, token)
     try mock.lock()
     try mock.logout()

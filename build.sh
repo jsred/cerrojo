@@ -6,7 +6,7 @@ app=build/Cerrojo.app
 mkdir -p "$app/Contents/"{MacOS,Resources} build/Cerrojo.iconset
 plutil -lint Info.plist
 cp Info.plist "$app/Contents/"
-cp LICENSE Conectar.command "$app/Contents/Resources/"
+cp LICENSE Conectar.command Conectar-1Password.command "$app/Contents/Resources/"
 for size in 16 32 128 256 512; do
   for scale in 1 2; do
     suffix=""

@@ -2,7 +2,7 @@
 
 <p align="center"><img src="assets/icon.svg" width="88" height="88" alt="Cerrojo"></p>
 <h1 align="center">Cerrojo</h1>
-<p align="center">Search Bitwarden and 1Password logins from your Mac’s menu bar.</p>
+<p align="center">Search Bitwarden and 1Password logins, notes and cards from your Mac’s menu bar.</p>
 <p align="center">
   <a href="https://github.com/jsred/cerrojo/releases/latest"><strong>Download for macOS</strong></a>
   · Apple Silicon · macOS 14 or later · <a href="LICENSE">MIT</a>
@@ -10,11 +10,11 @@
 
 <p align="center"><img src="assets/panel.png" width="490" alt="Cerrojo showing fictional Bitwarden and 1Password logins together, with provider names beside each result."></p>
 
-Press **Control + Option + B**, type part of a name, username or domain, and press **Return** to copy the password. Favorites appear first. The interface is in Spanish.
+Press **Control + Option + B**, search for an item and press **⌘I** to view it. For logins, **Return** copies the password. Favorites appear first. The interface is in Spanish.
 
 **Bitwarden is required.** If you also use 1Password, [include it in the same search](#include-1password-in-search) after connecting Bitwarden.
 
-Cerrojo is an independent, read-only client written in Swift and AppKit. It runs the [official Bitwarden CLI](https://bitwarden.com/help/cli/) on demand. You can quit the Bitwarden desktop app if you don’t need features such as browser biometric unlock or the SSH agent.
+Cerrojo is an independent client written in Swift and AppKit. It runs the [official Bitwarden CLI](https://bitwarden.com/help/cli/) on demand. You can quit the Bitwarden desktop app if you don’t need features such as browser biometric unlock or the SSH agent.
 
 > [!IMPORTANT]
 > This is an experimental project with no independent security audit. The app is ad hoc signed and has not been notarized by Apple. Review the source and [security notes](#security-and-limits) before using it. Start with a test account.
@@ -37,15 +37,56 @@ To delete the saved session and revoke its CLI key, choose **⋯ → Desactivar 
 
 1. Connect Bitwarden as described above. Install 1Password for Mac and run `brew install --cask 1password-cli` to install its official CLI.
 2. Unlock 1Password and [enable **Settings → Developer → Integrate with 1Password CLI**](https://developer.1password.com/docs/cli/app-integration/). If you have multiple accounts, select one with `op signin` in Terminal.
-3. In Cerrojo, select **⋯ → Incluir 1Password**. After unlocking Bitwarden, approve the request in 1Password if prompted. Cerrojo remembers this preference.
+3. With Cerrojo unlocked, select **⋯ → Incluir 1Password** and approve the initial load. If already enabled, click **Cargar 1Password** when you want to include its results.
 
-**Todas las bóvedas** searches both providers and labels each result with its source. You can filter by provider or vault. Folders apply only to Bitwarden. If 1Password is unavailable, choose **Continuar solo con Bitwarden** and retry with **⌘R**. Uncheck **Incluir 1Password** to stop querying it.
+**Opening Cerrojo and searching never calls 1Password.** Once loaded, search results are available after subsequent Touch ID unlocks in the same session. In direct mode, the date beside **Actualizar 1Password** shows when the list was last loaded. Click that button if you switch accounts or change items on another device. In that mode, after restarting Cerrojo or changing sessions, click **Cargar 1Password** again for the complete list.
 
-Cerrojo looks for `op` at `/opt/homebrew/bin/op` and `/usr/local/bin/op`. It lists only Login items from the selected account and requests the chosen field by ID when you copy it. The 1Password app handles authorization. Cerrojo does not store your 1Password credentials or session. Hiding or locking Cerrojo discards both indexes. Locking or signing out of Cerrojo leaves the 1Password session alone.
+With desktop integration, loading or refreshing the list, viewing, copying or creating an item can require [separate authorization](https://www.1password.dev/cli/app-integration-security) from 1Password.
 
-## Browse vaults and folders
+**Todas las bóvedas** searches both providers and labels each result with its source. You can filter by provider or vault. Folders apply only to Bitwarden. If 1Password is unavailable, choose **Continuar solo con Bitwarden** and retry with **⌘R**. Uncheck **Incluir 1Password** to exclude it from search.
 
-Use **Todas las bóvedas** to switch to **Mi bóveda** (personal logins) or an organization. Choose a personal or shared folder under **Todas las carpetas**. Nested folders show their full path, such as `Equipo/Apps`. Each folder shows only its direct logins.
+Cerrojo looks for `op` at `/opt/homebrew/bin/op` and `/usr/local/bin/op`. It lists items from the selected account and requests each item by ID when you open it. By default the 1Password app handles authorization and Cerrojo never receives the session. Hiding or locking Cerrojo clears decrypted data. An encrypted copy of the 1Password search index stays in memory, bound to the Bitwarden account and session. It contains titles, types, vaults, IDs, favorite flags and, for logins, usernames and domains. It excludes passwords, card numbers and note contents. That metadata may remain searchable in Cerrojo even after locking 1Password. Uncheck **Incluir 1Password** or quit Cerrojo to discard the copy. Locking or signing out of Cerrojo leaves the 1Password session alone.
+
+### Choose how to access 1Password
+
+With **Incluir 1Password** enabled and the panel unlocked, open **⋯ → Acceso a 1Password**.
+
+- **Consulta directa** is the default. Cerrojo requests data from 1Password when you open or copy an item.
+- **Caché cifrada · Todos los elementos** automatically saves active items from every accessible vault in the selected account, regardless of the current search or vault filter. Enable **Usar Touch ID en esta Mac** first.
+
+When you enable the cache, authorize the initial load in 1Password. Cerrojo fetches fields in batches and stores them with their search metadata. It also adds items created in 1Password through Cerrojo as soon as creation is confirmed. You can open and copy local data with Cerrojo’s Touch ID prompt, even after restarting the app or after your 1Password session expires. Attachment contents and OTP seeds are excluded. Generating TOTP codes, creating items and syncing still require 1Password.
+
+**Local copies can become stale.** They remain available if 1Password locks or permissions change. Check the timestamp in the detail view. Use **Actualizar 1Password** or **⌘R** to fetch external additions and changes and remove items that disappeared. If you used the previous per-item cache, refresh once to populate the full cache. Simply opening the panel does not trigger a download. Cancelled or failed downloads leave the previous cache intact. If the CLI returns only some requested items, Cerrojo reports how many it saved.
+
+**Vaciar caché** removes copies from this Mac until the next load. Switching to direct mode, switching between desktop and manual authentication, disabling **Incluir 1Password**, replacing or disabling persistent Touch ID and signing out of Cerrojo also remove previous copies. Originals remain in 1Password.
+
+Cerrojo encrypts the directory and item fields separately with AES-GCM in `cerrojo-1password.sealed` inside its private Bitwarden profile. It derives the cache key with [CryptoKit HPKE](https://developer.apple.com/documentation/cryptokit/hpke/recipient/exportsecret%28context%3Aoutputbytecount%3A%29) during Touch ID recovery. Hiding or locking the panel discards the key. Neither CLI receives it.
+
+### Manual 1Password sign-in
+
+If your account has a password and Secret Key, you can [sign in manually with 1Password CLI](https://www.1password.dev/cli/sign-in-manually). Install the official CLI and choose **⋯ → 1Password sin huella…** in the unlocked panel. This leaves your desktop app settings unchanged.
+
+1. Confirm in Terminal and follow the CLI prompts. The first time, enter your sign-in address, email, Secret Key and 1Password account password.
+2. Reopen Cerrojo within five minutes and click **Cargar 1Password**. Touch ID still protects the panel. You can copy, view and create items without another fingerprint during the session.
+3. After 30 minutes of CLI inactivity, quitting Cerrojo or changing Bitwarden sessions, use **Conectar 1Password** to sign in again. Choose **⋯ → Volver a la app de 1Password** to switch back.
+
+**Security.** Locking the 1Password app leaves the manual session active. 1Password recommends desktop integration because other processes running as your user may be able to access the manual session. The CLI keeps account details and the Secret Key in a separate profile at `~/Library/Application Support/Cerrojo/1Password` and manages an encrypted session on disk. Cerrojo receives the token through a pipe, encrypts it for transfer to the panel and keeps it encrypted in memory, tied to your Bitwarden account and session. Only 1Password CLI receives the token during use. Disabling search or switching back to the desktop app drops the token in Cerrojo and retains the CLI profile. To also forget that profile’s account, run `OP_BIOMETRIC_UNLOCK_ENABLED=false OP_CONFIG_DIR="$HOME/Library/Application Support/Cerrojo/1Password" op account forget --all`.
+
+## Create items
+
+Unlock the panel and click **+** or press **⌘N**. Choose a provider and item type. Check **Guardar en** before clicking **Guardar** or pressing **⌘↩**. Choose your personal Bitwarden vault, a folder, a shared collection or a 1Password vault. Choosing 1Password in the form requests its vaults even when you exclude it from search.
+
+Both providers support logins, secure notes, cards and identities. For cards, select a brand and optionally save credit, debit or prepaid as a custom field. 1Password also supports standalone passwords. Bitwarden supports SSH keys and, where enabled for your account and CLI, bank accounts, driver’s licenses and passports.
+
+**Esc** cancels the form. Hiding or locking the panel discards the draft. If a save is interrupted or unconfirmed, check the vault before retrying to avoid duplicates.
+
+## Search and view items
+
+Search by title or item type, for example `nota viaje`. For logins, you can also search by username or domain. Use **Todos los tipos** to filter by category. Search excludes note contents, card numbers, passwords and custom fields.
+
+Click **Ver** or press **⌘I** to see details. Use the eye to show or hide a value and the copy button to copy a single field. **Esc** returns to the same selection. Attachments are listed by name. Open the provider’s app to access the files.
+
+Use **Todas las bóvedas** to switch to **Mi bóveda** (personal items) or an organization. Choose a personal or shared folder under **Todas las carpetas**. Nested folders show their full path, such as `Equipo/Apps`. Each folder shows only its direct items.
 
 Switching vaults keeps your search and resets the folder. Sync keeps your selection if it still exists. Hiding or locking the panel clears the selection.
 
@@ -54,8 +95,10 @@ Switching vaults keeps your search and resets the folder. Sync keeps your select
 | Action | Shortcut |
 | --- | --- |
 | Show or hide Cerrojo from any app | ⌃⌥B |
+| Create and save an item | ⌘N then ⌘↩ |
 | Select a result | ↑ or ↓ |
-| Copy password | ↩ or double-click |
+| View details for any item | ⌘I |
+| Copy a login password or open another item type | ↩ or double-click |
 | Copy username | ⌘↩ |
 | Copy a one-time code, if configured and available on your plan | ⌥↩ |
 | Generate and copy a 24-character password | ⌘G |
@@ -63,15 +106,16 @@ Switching vaults keeps your search and resets the folder. Sync keeps your select
 | Hide the panel | Esc |
 | Lock immediately | ⌘L |
 
-Only ⌃⌥B is global. The generator does not save passwords. Keep the official client for editing, autofill, passkeys and logins that require a master password reprompt. Use **Cerrar sesión de Cerrojo…** to sign out of this profile.
+Only ⌃⌥B is global. The generator does not save passwords. Keep the official client for editing, autofill, passkeys and items that require a master password reprompt. Use **Cerrar sesión de Cerrojo…** to sign out of this profile.
 
 ## Security and limits
 
 - The CLI profile lives in `~/Library/Application Support/Cerrojo/Bitwarden`, separate from your default CLI profile. It stays signed in until you sign out. Cerrojo starts no HTTP service.
+- When creating an item, Cerrojo sends the form contents to the selected CLI through an anonymous pipe. The CLI may return the decrypted item when confirming the save.
 - Unlock sends the master password through a pipe. Cerrojo does not write it to disk. The session key is passed as `BW_SESSION` to CLI commands that need it. A sufficiently privileged process could read memory or environment variables.
-- Listing Bitwarden logins produces decrypted records. A short-lived process filters them to IDs, names, usernames, domains, favorite flags and references to organizations and folders. Cerrojo loads organization and folder names separately. Passwords and codes are requested by ID when copied. Memory erasure of every temporary copy cannot be guaranteed.
+- Listing Bitwarden items produces decrypted records. A short-lived process filters them to IDs, types, names, usernames, domains, favorite flags and references to organizations and folders. Cerrojo loads organization and folder names separately. Opening details requests one item by ID. Cerrojo discards the fields when you go back, hide or lock the panel. Login copy shortcuts request individual fields separately. Memory erasure of every temporary copy cannot be guaranteed.
 - **Persistent Touch ID is optional.** Cerrojo stores the HPKE-encrypted CLI session key in `cerrojo-session.sealed` inside its private CLI profile. This Mac’s Secure Enclave protects the decryption key with the [fingerprints enrolled at setup](https://developer.apple.com/documentation/security/secaccesscontrolcreateflags/biometrycurrentset). Any of those fingerprints can authorize access. Approve only prompts you initiated.
-- Hiding the panel clears the index. With persistent Touch ID enabled, it also drops the in-memory session key. After five minutes, sleep, screen lock or ⌘L, Cerrojo locks and retains the encrypted session. The underlying CLI session remains valid, so an exposed copy of the key would still work until revoked.
+- Hiding the panel clears the decrypted index. With persistent Touch ID enabled, it also drops the in-memory session key. After five minutes, sleep, screen lock or ⌘L, Cerrojo locks and retains the encrypted session. The underlying CLI session remains valid, so an exposed copy of the key would still work until revoked.
 - **Without persistence**, Touch ID can resume the in-memory session for up to five minutes. Without biometrics, hiding the panel locks it. Sleep, screen lock and manual lock revoke the temporary session.
 - Clipboard entries are marked concealed, transient and local. Cerrojo clears them after 30 seconds if the clipboard has not changed. Clipboard managers may retain copies.
 - Right-click the menu bar icon and select **Abrir al iniciar sesión** to start Cerrojo in the menu bar when you log in. If macOS needs approval, select the option again to open System Settings.
@@ -82,7 +126,7 @@ Only ⌃⌥B is global. The generator does not save passwords. Keep the official
 Save the ZIP and its matching `.zip.sig` and `.zip.sha256` files in Downloads. From a trusted checkout of this repository, run the following with the downloaded filename. This checks the Ed25519 signature using the public key in `Info.plist`. The second command checks the SHA-256 checksum.
 
 ```sh
-archive="$HOME/Downloads/Cerrojo-1.3.0-arm64.zip"
+archive="$HOME/Downloads/Cerrojo-1.4.0-arm64.zip"
 swift Tools/verify.swift "$archive" "$archive.sig"
 (cd "$HOME/Downloads" && shasum -a 256 -c "$archive.sha256")
 ```
@@ -97,6 +141,6 @@ Install Xcode Command Line Tools and the Bitwarden CLI, then run from the reposi
 open build/Cerrojo.app --args --welcome
 ```
 
-Tests use simulated Bitwarden and 1Password logins, an isolated clipboard and a temporary signed-out Bitwarden CLI profile. [CI](https://github.com/jsred/cerrojo/actions/workflows/ci.yml) builds on macOS and reports Swift coverage. Run `./release.sh prepare` to package a local ZIP. Maintainers use Sparkle’s signing tools at release time only. The app ships without Sparkle.
+Tests use simulated Bitwarden and 1Password items, an isolated clipboard and a temporary signed-out Bitwarden CLI profile. [CI](https://github.com/jsred/cerrojo/actions/workflows/ci.yml) builds on macOS and reports Swift coverage. Run `./release.sh prepare` to package a local ZIP. Maintainers use Sparkle’s signing tools at release time only. The app ships without Sparkle.
 
 [MIT License](LICENSE) · Also by the author [Compás](https://github.com/jsred/compas) and [Minuto](https://github.com/jsred/minuto).

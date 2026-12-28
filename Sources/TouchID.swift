@@ -3,6 +3,26 @@ import Foundation
 import LocalAuthentication
 import Security
 
+struct UnlockedSession {
+  let token: String
+  let cacheKey: SymmetricKey
+}
+
+// Both files live in the private CLI profile. Only ciphertext reaches disk.
+func writeSealedFile(_ data: Data, to file: URL) throws {
+  var url = file
+  try data.write(to: url, options: .atomic)
+  do {
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try url.setResourceValues(values)
+  } catch {
+    try? FileManager.default.removeItem(at: file)
+    throw error
+  }
+}
+
 // The private key representation is a handle wrapped by this Mac's Secure Enclave.
 // Only the encrypted CLI session and the material needed to open it leave memory.
 struct SealedSession: Codable {
@@ -22,13 +42,17 @@ struct SealedSession: Codable {
     ciphertext = try sender.seal(Data(token.utf8))
   }
 
-  func open<K: HPKEDiffieHellmanPrivateKey>(with key: K, account: UUID) throws -> String {
+  func open<K: HPKEDiffieHellmanPrivateKey>(with key: K, account: UUID) throws -> UnlockedSession {
     var recipient = try HPKE.Recipient(
       privateKey: key, ciphersuite: .P256_SHA256_AES_GCM_256,
       info: Self.info(account), encapsulatedKey: encapsulated)
     var bytes = try recipient.open(ciphertext)
     defer { bytes.resetBytes(in: 0..<bytes.count) }
-    return try Bitwarden.sessionKey(bytes)
+    // Derive an independent key from the authenticated HPKE exchange. It is
+    // never passed to bw or op and is different on every new enrollment.
+    let cacheKey = try recipient.exportSecret(
+      context: Data("local.julian.cerrojo/1password/cache/v1".utf8), outputByteCount: 32)
+    return try UnlockedSession(token: Bitwarden.sessionKey(bytes), cacheKey: cacheKey)
   }
 }
 
@@ -50,6 +74,7 @@ class TouchID {
   func forget() throws {
     do { try FileManager.default.removeItem(at: file) }
     catch CocoaError.fileNoSuchFile {}
+    try OnePasswordCache.erase(in: file.deletingLastPathComponent())
   }
 
   func save(_ token: String, account: UUID) throws {
@@ -59,21 +84,11 @@ class TouchID {
     let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access)
     let sealed = try SealedSession(
       token, account: account, handle: key.dataRepresentation, publicKey: key.publicKey)
-    // The CLI profile is private (0700). Never write the plaintext session to a file.
-    var url = file
-    try JSONEncoder().encode(sealed).write(to: url, options: .atomic)
-    do {
-      try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-      var values = URLResourceValues()
-      values.isExcludedFromBackup = true
-      try url.setResourceValues(values)
-    } catch {
-      try? forget()
-      throw error
-    }
+    try OnePasswordCache.erase(in: file.deletingLastPathComponent())
+    try writeSealedFile(JSONEncoder().encode(sealed), to: file)
   }
 
-  func recover(account: UUID, context: LAContext) throws -> String {
+  func recover(account: UUID, context: LAContext) throws -> UnlockedSession {
     let sealed = try JSONDecoder().decode(SealedSession.self, from: Data(contentsOf: file))
     let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(
       dataRepresentation: sealed.handle, authenticationContext: context)
@@ -97,6 +112,6 @@ class TouchID {
   func confirm(_ context: LAContext, reply: @escaping (Bool) -> Void) {
     context.localizedFallbackTitle = ""
     context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,
-      localizedReason: "Desbloquear Bitwarden en Cerrojo") { ok, _ in reply(ok) }
+      localizedReason: "Desbloquear Cerrojo") { ok, _ in reply(ok) }
   }
 }
