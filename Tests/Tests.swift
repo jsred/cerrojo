@@ -6,6 +6,7 @@ import AppKit
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.accessory)
     try loginItemTests()
+    try updateTests(FileManager.default.temporaryDirectory)
     let fm = FileManager.default
     let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? fm.removeItem(at: folder) }
@@ -25,6 +26,16 @@ import AppKit
     let entries = index.entries
     precondition(!index.incomplete && index.organizations.count == 2 && index.folders.count == 2)
     precondition(index.collections.count == 2 && entries[0].collectionIds.count == 2)
+    precondition(Set(index.folders.values) == ["Casa", "Casa/Servicios"])
+    for flag in ["legacy-folders", "bad-folder-id"] {
+      let marker = folder.appendingPathComponent(flag)
+      try Data().write(to: marker)
+      let result = try mock.index(token, sync: false)
+      try fm.removeItem(at: marker)
+      precondition(result.folders == index.folders && result.entries == entries)
+      precondition(result.incomplete == (flag == "bad-folder-id"))
+    }
+    print("Passed empty and null folder IDs and retained valid folders on malformed IDs.")
     let failure = folder.appendingPathComponent("no-folders")
     try Data().write(to: failure)
     let partial = try mock.index(token, sync: false)

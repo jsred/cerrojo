@@ -17,6 +17,8 @@ const card = {id:'aaaaaaaa-1234-4000-8000-000000000002',name:'Compras',type:3,re
     expMonth:'07',expYear:'2032',code:'012'},fields:[{type:1,name:'PIN',value:'9876'}]};
 const out = x => process.stdout.write(x);
 if (args[0] === 'status') {
+  if (fs.existsSync('bw-status-failed')) process.exit(1);
+  if (fs.existsSync('bw-disconnected')) return out(JSON.stringify({status:'unauthenticated'}));
   const status = process.env.BW_SESSION === token ? 'unlocked' : 'locked';
   out(JSON.stringify({status, userId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'}));
 }
@@ -29,7 +31,11 @@ else if (args[0] === 'unlock') {
   assert.equal(process.env.BW_SESSION,undefined);
 } else {
   assert.equal(process.env.BW_SESSION,token);
-  if (args[0] === 'sync') out('ok');
+  if (args[0] === 'sync') {
+    fs.appendFileSync('bw-sync.calls', 's');
+    if (fs.existsSync('bw-offline')) process.exit(1);
+    out('ok');
+  }
   else if (args[0] === 'create') {
     assert.deepEqual(args, ['create', 'item']);
     const raw = fs.readFileSync(0, 'utf8');
@@ -69,7 +75,10 @@ else if (args[0] === 'unlock') {
     }
     if (args[1] === 'folders') {
       if (fs.existsSync('no-folders')) process.exit(1);
-      return out(JSON.stringify([{id:null,name:'No Folder'},{id:child,name:'Casa/Servicios'},{id:folder,name:'Casa'}]));
+      const rows = [{id:child,name:'Casa/Servicios'},{id:folder,name:'Casa'}];
+      rows.push({object:'folder',id:fs.existsSync('legacy-folders') ? null : '',name:'No Folder'});
+      if (fs.existsSync('bad-folder-id')) rows.push({id:'invalid',name:'Bad folder'});
+      return out(JSON.stringify(rows));
     }
     if (args[1] === 'collections') {
       return out(JSON.stringify([{id:shared,organizationId:north,name:'Equipo'},

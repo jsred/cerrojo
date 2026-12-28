@@ -1,6 +1,6 @@
 import ServiceManagement
 
-private final class MockLoginItem: LoginItem {
+final class MockLoginItem: LoginItem {
   enum Failure: Error { case denied }
   var status: SMAppService.Status = .notRegistered
   var needsApproval = false

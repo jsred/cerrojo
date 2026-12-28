@@ -4,6 +4,7 @@ import Carbon
 final class Clipboard {
   private let board: NSPasteboard
   private var owned: Int?
+  var hasPendingCopy: Bool { owned == board.changeCount }
   private var cleanup: DispatchWorkItem?
   init(_ board: NSPasteboard = .general) { self.board = board }
 
@@ -53,10 +54,13 @@ final class Shortcut {
       EventHotKeyID(signature: 0x4352_524A, id: 1), GetApplicationEventTarget(), 0, &hotkey)
       == noErr
   }
-  deinit {
+  func uninstall() {
     if let hotkey { UnregisterEventHotKey(hotkey) }
     if let handler { RemoveEventHandler(handler) }
+    hotkey = nil
+    handler = nil
   }
+  deinit { uninstall() }
 }
 
 final class VaultPanel: NSPanel {

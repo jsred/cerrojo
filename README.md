@@ -27,17 +27,29 @@ Cerrojo is an independent client written in Swift and AppKit. It runs the [offic
 4. Follow the CLI prompts in Terminal. Sign in with your email, master password and second factor, or use a [personal API key](https://bitwarden.com/help/personal-api-key/). Keep credentials out of chat and issue reports.
 5. Reopen the panel, choose **Comprobar conexión** if needed, and confirm with your fingerprint if you enabled Touch ID during email sign-in. An API key alone cannot unlock the vault.
 
+### Configure Bitwarden
+
+In **Configuración → Bitwarden**, you can check the local profile’s sign-in status, connect in Terminal or sign out of Cerrojo. Checking the status does not unlock the vault.
+
+**Sincronizar ahora** refreshes only Bitwarden. Enable **Sincronizar al desbloquear Cerrojo** to also sync after each authentication. This setting is off by default. Reopening an already unlocked panel skips the automatic sync. If syncing fails, Cerrojo tries to display the local data and warns you.
+
 ### Unlock with Touch ID
 
-**Already signed in?** Select **Usar Touch ID en esta Mac** and unlock once with your master password. Future opens, including after restarting the app, prompt for a fingerprint. Canceling keeps the vault locked.
+Open **Configuración → Seguridad → Activar Touch ID…** and enter your master password. If already at the unlock screen, select **Usar Touch ID en esta Mac** and unlock once with your master password. By default, each open prompts for a fingerprint, including after restarting the app. Canceling keeps the vault locked.
 
-To delete the saved session and revoke its CLI key, choose **⋯ → Desactivar Touch ID y bloquear** or sign out. Changing enrolled fingerprints, switching accounts or invalidating the session requires the master password again.
+To delete the saved session and revoke its CLI key, choose **Configuración → Seguridad → Desactivar Touch ID y bloquear…** or sign out. Changing enrolled fingerprints, switching accounts or invalidating the session requires the master password again.
+
+### Choose when Cerrojo locks
+
+Open **⋯ → Configuración…** or press **⌘,** in the panel. You can also right-click the menu bar icon. Under **Seguridad → Mantener desbloqueado**, choose **Pedir acceso cada vez** (default), **5, 15 or 30 minutes**, **1 hour** or **Hasta bloquear la Mac**. Changing the setting locks the current session. Your choice is saved on this Mac and applies at the next unlock.
+
+The timer starts when you unlock Cerrojo. Reopening the panel does not reset it. While unlocked, anyone using your Mac can access Bitwarden and cached 1Password items without another fingerprint. Direct requests to 1Password still follow its own authorization rules. Press **⌘L** in Cerrojo or choose **Bloquear ahora** from the menu bar icon to lock early. Screen lock, user switching, sleep and quitting Cerrojo always lock the session.
 
 ## Include 1Password in search
 
 1. Connect Bitwarden as described above. Install 1Password for Mac and run `brew install --cask 1password-cli` to install its official CLI.
 2. Unlock 1Password and [enable **Settings → Developer → Integrate with 1Password CLI**](https://developer.1password.com/docs/cli/app-integration/). If you have multiple accounts, select one with `op signin` in Terminal.
-3. With Cerrojo unlocked, select **⋯ → Incluir 1Password** and approve the initial load. If already enabled, click **Cargar 1Password** when you want to include its results.
+3. In **Configuración → 1Password**, select **Incluir 1Password**. Click **Cargar 1Password** there or in the panel and approve the initial load.
 
 **Opening Cerrojo and searching never calls 1Password.** Once loaded, search results are available after subsequent Touch ID unlocks in the same session. In direct mode, the date beside **Actualizar 1Password** shows when the list was last loaded. Click that button if you switch accounts or change items on another device. In that mode, after restarting Cerrojo or changing sessions, click **Cargar 1Password** again for the complete list.
 
@@ -49,7 +61,7 @@ Cerrojo looks for `op` at `/opt/homebrew/bin/op` and `/usr/local/bin/op`. It lis
 
 ### Choose how to access 1Password
 
-With **Incluir 1Password** enabled and the panel unlocked, open **⋯ → Acceso a 1Password**.
+With **Incluir 1Password** enabled, open **Configuración → 1Password → Acceso a 1Password**. If Cerrojo is locked, it will ask you to unlock before applying the change.
 
 - **Consulta directa** is the default. Cerrojo requests data from 1Password when you open or copy an item.
 - **Caché cifrada · Todos los elementos** automatically saves active items from every accessible vault in the selected account, regardless of the current search or vault filter. Enable **Usar Touch ID en esta Mac** first.
@@ -60,15 +72,15 @@ When you enable the cache, authorize the initial load in 1Password. Cerrojo fetc
 
 **Vaciar caché** removes copies from this Mac until the next load. Switching to direct mode, switching between desktop and manual authentication, disabling **Incluir 1Password**, replacing or disabling persistent Touch ID and signing out of Cerrojo also remove previous copies. Originals remain in 1Password.
 
-Cerrojo encrypts the directory and item fields separately with AES-GCM in `cerrojo-1password.sealed` inside its private Bitwarden profile. It derives the cache key with [CryptoKit HPKE](https://developer.apple.com/documentation/cryptokit/hpke/recipient/exportsecret%28context%3Aoutputbytecount%3A%29) during Touch ID recovery. Hiding or locking the panel discards the key. Neither CLI receives it.
+Cerrojo encrypts the directory and item fields separately with AES-GCM in `cerrojo-1password.sealed` inside its private Bitwarden profile. It derives the cache key with [CryptoKit HPKE](https://developer.apple.com/documentation/cryptokit/hpke/recipient/exportsecret%28context%3Aoutputbytecount%3A%29) during Touch ID recovery. Locking Cerrojo discards the key. If you choose to stay unlocked, the key remains in memory while the panel is hidden. Neither CLI receives it.
 
 ### Manual 1Password sign-in
 
-If your account has a password and Secret Key, you can [sign in manually with 1Password CLI](https://www.1password.dev/cli/sign-in-manually). Install the official CLI and choose **⋯ → 1Password sin huella…** in the unlocked panel. This leaves your desktop app settings unchanged.
+If your account has a password and Secret Key, you can [sign in manually with 1Password CLI](https://www.1password.dev/cli/sign-in-manually). Install the official CLI and choose **Configuración → 1Password → Inicio de sesión → Inicio manual sin huella** in the unlocked panel. This leaves your desktop app settings unchanged.
 
 1. Confirm in Terminal and follow the CLI prompts. The first time, enter your sign-in address, email, Secret Key and 1Password account password.
-2. Reopen Cerrojo within five minutes and click **Cargar 1Password**. Touch ID still protects the panel. You can copy, view and create items without another fingerprint during the session.
-3. After 30 minutes of CLI inactivity, quitting Cerrojo or changing Bitwarden sessions, use **Conectar 1Password** to sign in again. Choose **⋯ → Volver a la app de 1Password** to switch back.
+2. Reopen Cerrojo within five minutes and click **Cargar 1Password**. The panel follows your chosen lock setting. You can copy, view and create items without another fingerprint during the session.
+3. After 30 minutes of CLI inactivity, quitting Cerrojo or changing Bitwarden sessions, use **Conectar 1Password** to sign in again. Choose **Configuración → 1Password → Inicio de sesión → App de 1Password** to switch back.
 
 **Security.** Locking the 1Password app leaves the manual session active. 1Password recommends desktop integration because other processes running as your user may be able to access the manual session. The CLI keeps account details and the Secret Key in a separate profile at `~/Library/Application Support/Cerrojo/1Password` and manages an encrypted session on disk. Cerrojo receives the token through a pipe, encrypts it for transfer to the panel and keeps it encrypted in memory, tied to your Bitwarden account and session. Only 1Password CLI receives the token during use. Disabling search or switching back to the desktop app drops the token in Cerrojo and retains the CLI profile. To also forget that profile’s account, run `OP_BIOMETRIC_UNLOCK_ENABLED=false OP_CONFIG_DIR="$HOME/Library/Application Support/Cerrojo/1Password" op account forget --all`.
 
@@ -103,10 +115,11 @@ Switching vaults keeps your search and resets the folder. Sync keeps your select
 | Copy a one-time code, if configured and available on your plan | ⌥↩ |
 | Generate and copy a 24-character password | ⌘G |
 | Sync Bitwarden and refresh 1Password if enabled | ⌘R |
+| Open Settings | ⌘, |
 | Hide the panel | Esc |
 | Lock immediately | ⌘L |
 
-Only ⌃⌥B is global. The generator does not save passwords. Keep the official client for editing, autofill, passkeys and items that require a master password reprompt. Use **Cerrar sesión de Cerrojo…** to sign out of this profile.
+Only ⌃⌥B is global. The generator does not save passwords. Keep the official client for editing, autofill, passkeys and items that require a master password reprompt. Use **Configuración → Bitwarden → Cerrar sesión de Cerrojo…** to sign out of this profile.
 
 ## Security and limits
 
@@ -115,18 +128,23 @@ Only ⌃⌥B is global. The generator does not save passwords. Keep the official
 - Unlock sends the master password through a pipe. Cerrojo does not write it to disk. The session key is passed as `BW_SESSION` to CLI commands that need it. A sufficiently privileged process could read memory or environment variables.
 - Listing Bitwarden items produces decrypted records. A short-lived process filters them to IDs, types, names, usernames, domains, favorite flags and references to organizations and folders. Cerrojo loads organization and folder names separately. Opening details requests one item by ID. Cerrojo discards the fields when you go back, hide or lock the panel. Login copy shortcuts request individual fields separately. Memory erasure of every temporary copy cannot be guaranteed.
 - **Persistent Touch ID is optional.** Cerrojo stores the HPKE-encrypted CLI session key in `cerrojo-session.sealed` inside its private CLI profile. This Mac’s Secure Enclave protects the decryption key with the [fingerprints enrolled at setup](https://developer.apple.com/documentation/security/secaccesscontrolcreateflags/biometrycurrentset). Any of those fingerprints can authorize access. Approve only prompts you initiated.
-- Hiding the panel clears the decrypted index. With persistent Touch ID enabled, it also drops the in-memory session key. After five minutes, sleep, screen lock or ⌘L, Cerrojo locks and retains the encrypted session. The underlying CLI session remains valid, so an exposed copy of the key would still work until revoked.
-- **Without persistence**, Touch ID can resume the in-memory session for up to five minutes. Without biometrics, hiding the panel locks it. Sleep, screen lock and manual lock revoke the temporary session.
+- Hiding the panel clears the decrypted index. With persistent Touch ID and the default lock setting, Cerrojo drops the session key when hidden or five minutes after unlocking. With other durations, the key remains in memory until Cerrojo locks. The encrypted session stays on disk. The underlying CLI session remains valid, so an exposed copy of the key would still work until revoked.
+- **Without persistence**, under the default lock setting, Touch ID can resume the in-memory session for up to five minutes. Without biometrics, hiding the panel locks it. Sleep, screen lock and manual lock revoke the temporary session.
 - Clipboard entries are marked concealed, transient and local. Cerrojo clears them after 30 seconds if the clipboard has not changed. Clipboard managers may retain copies.
-- Right-click the menu bar icon and select **Abrir al iniciar sesión** to start Cerrojo in the menu bar when you log in. If macOS needs approval, select the option again to open System Settings.
-- **Ver última versión en GitHub…** locks the vault and opens the releases page in your browser. You install updates manually.
+- Select **Configuración → General → Abrir al iniciar sesión** to start Cerrojo in the menu bar when you log in. If macOS needs approval, select the option again to open System Settings.
+
+## Updates
+
+Cerrojo checks GitHub for the latest stable release at launch if the last check was at least 24 hours ago, then daily. It verifies the ZIP’s Ed25519 signature with the embedded public key before extraction and checks the bundle identity, version, build and code signature. If the installation folder is writable, Cerrojo replaces the app and restarts once locked, with all windows closed and no pending clipboard copies.
+
+In **Configuración → General**, turn off **Instalar actualizaciones automáticamente** to opt out or click **Buscar actualizaciones** to check now. When an update is ready, choose **Instalar y reiniciar** to apply it immediately. **Ver repositorio en GitHub** is an optional shortcut to the source code. Opening it locks Cerrojo.
 
 ## Verify a download
 
 Save the ZIP and its matching `.zip.sig` and `.zip.sha256` files in Downloads. From a trusted checkout of this repository, run the following with the downloaded filename. This checks the Ed25519 signature using the public key in `Info.plist`. The second command checks the SHA-256 checksum.
 
 ```sh
-archive="$HOME/Downloads/Cerrojo-1.4.0-arm64.zip"
+archive="$HOME/Downloads/Cerrojo-1.5.0-arm64.zip"
 swift Tools/verify.swift "$archive" "$archive.sig"
 (cd "$HOME/Downloads" && shasum -a 256 -c "$archive.sha256")
 ```

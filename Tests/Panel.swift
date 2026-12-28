@@ -14,7 +14,14 @@ import AppKit
   let op = OnePassword(binary: path.path, profile: cli.directory.appendingPathComponent("manual"))
   // Simulate a relaunch with 1Password already enabled, but no in-memory index.
   defaults.set(true, forKey: "includeOnePassword")
-  let controller = Cerrojo(cli: cli, clipboard: clipboard, touch: touch, op: op, defaults: defaults)
+  let loginItem = MockLoginItem()
+  let controller = Cerrojo(cli: cli, clipboard: clipboard, touch: touch, op: op, defaults: defaults,
+    loginItem: loginItem)
+  let settings = controller.settings
+  func tab(_ section: SettingsWindow.Section) {
+    settings.tabs.selectedSegment = section.rawValue
+    settings.tabs.sendAction(settings.tabs.action, to: settings.tabs.target)
+  }
   let panel = controller.panel
   func waitForUI() {
     let limit = Date().addingTimeInterval(8)
@@ -23,14 +30,24 @@ import AppKit
     } while (controller.checking || controller.busy) && limit > Date()
     precondition(!controller.busy && !controller.checking)
   }
+  func waitForConnection() {
+    let limit = Date().addingTimeInterval(5)
+    while !settings.check.isEnabled && Date() < limit {
+      RunLoop.current.run(until: Date().addingTimeInterval(0.035))
+    }
+    precondition(settings.check.isEnabled && settings.isVisible && !panel.isVisible)
+  }
+  func syncCount() -> Int {
+    (try? Data(contentsOf: cli.directory.appendingPathComponent("bw-sync.calls")))?.count ?? 0
+  }
   func press(_ code: UInt16, _ modifiers: NSEvent.ModifierFlags = [], _ text: String = "") {
     let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
       timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: text,
       charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
     panel.sendEvent(event)
   }
-  func snapshot(_ name: String) throws {
-    let view = panel.contentView!
+  func snapshot(_ name: String, window: NSWindow? = nil) throws {
+    let view = (window ?? panel).contentView!
     view.layoutSubtreeIfNeeded()
     let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
     view.cacheDisplay(in: view.bounds, to: rep)
@@ -43,6 +60,61 @@ import AppKit
   waitForUI()
   precondition(panel.isVisible && controller.password.window != nil)
   try snapshot("gate")
+  press(43, .command, ",")
+  precondition(settings.isVisible && settings.tabs.segmentCount == 4 && settings.tabs.selectedSegment == 0)
+  precondition(settings.signOut.isHiddenOrHasHiddenAncestor)
+  try snapshot("settings-general", window: settings)
+  precondition(settings.repository.target === settings && settings.updates.target === settings)
+  precondition(settings.automaticUpdates.state == .on)
+  settings.automaticUpdates.performClick(nil)
+  precondition(!defaults.bool(forKey: "automaticUpdates"))
+  settings.automaticUpdates.performClick(nil)
+  precondition(defaults.bool(forKey: "automaticUpdates"))
+  settings.startup.performClick(nil)
+  precondition(settings.startup.state == .on && loginItem.menuState == .on)
+  settings.startup.performClick(nil)
+  precondition(settings.startup.state == .off && loginItem.menuState == .off)
+  tab(.onePassword)
+  precondition(settings.include.state == .on && settings.access.isEnabled && !settings.empty.isEnabled)
+  settings.include.performClick(nil)
+  precondition(!settings.access.isEnabled && !defaults.bool(forKey: "includeOnePassword"))
+  settings.include.performClick(nil)
+  precondition(settings.access.isEnabled && defaults.bool(forKey: "includeOnePassword"))
+  try snapshot("settings-direct", window: settings)
+  settings.access.menu!.performActionForItem(at: 1)
+  precondition(settings.tabs.selectedSegment == 1 && !defaults.bool(forKey: "onePasswordEncryptedCache"))
+  tab(.bitwarden)
+  waitForConnection()
+  precondition(settings.signOut.isEnabled && settings.connect.isHidden && settings.syncBitwarden.isEnabled)
+  precondition(settings.autoSync.state == .off && controller.isLocked)
+  try snapshot("settings-bitwarden", window: settings)
+  let disconnected = cli.directory.appendingPathComponent("bw-disconnected")
+  try Data().write(to: disconnected)
+  settings.check.performClick(nil)
+  waitForConnection()
+  precondition(!settings.connect.isHidden && settings.signOut.isHidden && !settings.syncBitwarden.isEnabled)
+  var connectionAssistant: String?
+  controller.simulateTerminal = { connectionAssistant = $0 }
+  settings.connect.performClick(nil)
+  precondition(connectionAssistant == "Conectar" && !settings.isVisible && controller.isLocked)
+  controller.simulateTerminal = nil
+  try FileManager.default.removeItem(at: disconnected)
+  controller.toggle()
+  waitForUI()
+  press(43, .command, ",")
+  waitForConnection()
+  let statusFailed = cli.directory.appendingPathComponent("bw-status-failed")
+  try Data().write(to: statusFailed)
+  settings.check.performClick(nil)
+  waitForConnection()
+  precondition(!settings.signOut.isEnabled && settings.connect.isHidden && !settings.syncBitwarden.isEnabled)
+  try FileManager.default.removeItem(at: statusFailed)
+  settings.check.performClick(nil)
+  waitForConnection()
+  precondition(settings.syncBitwarden.isEnabled && opCalls() == 0)
+  controller.toggle()
+  waitForUI()
+  precondition(panel.isVisible && !settings.isVisible && controller.password.window != nil)
   controller.unlock()
   precondition(!controller.busy && controller.isLocked)
   controller.password.stringValue = "wrong"
@@ -252,6 +324,7 @@ import AppKit
   press(45, .command, "n")
   let form = controller.form!
   precondition(form.kind == .login && form.kindPicker.numberOfItems == 8)
+  precondition(form.save.frame.minX - form.cancel.frame.maxX >= 16)
   try snapshot("new")
   press(36, .command)
   precondition(controller.form === form && !controller.busy)
@@ -403,12 +476,12 @@ import AppKit
   print("Passed combined search, vault isolation, duplicate titles, copy routing and missing op.")
   controller.copyUser()
   var releases = [URL]()
-  controller.openRelease = { destination in
+  controller.openRepository = { destination in
     precondition(controller.isLocked && !panel.isVisible)
     releases.append(destination)
   }
-  controller.checkUpdates()
-  precondition(releases.map(\.absoluteString) == ["https://github.com/jsred/cerrojo/releases/latest"])
+  controller.showRepository()
+  precondition(releases.map(\.absoluteString) == ["https://github.com/jsred/cerrojo"])
   RunLoop.current.run(until: Date().addingTimeInterval(0.6))
   precondition(controller.isLocked && controller.table.numberOfRows == 0)
   precondition(board.string(forType: .string) == nil && !panel.isVisible)
@@ -420,7 +493,11 @@ import AppKit
   precondition(!panel.isVisible && controller.isLocked)
   controller.toggle()
   waitForUI()
-  controller.remember.state = .on
+  press(43, .command, ",")
+  tab(.security)
+  settings.touch.performClick(nil)
+  waitForUI()
+  precondition(!settings.isVisible && controller.remember.state == .on)
   controller.password.stringValue = " clave _ ficticia á "
   controller.unlock()
   waitForUI()
@@ -478,7 +555,10 @@ import AppKit
   waitForUI()
   precondition(board.string(forType: .string) == nil && opCalls() == beforeTouch + 3)
   try FileManager.default.removeItem(at: expired)
-  controller.useOnePasswordApp()
+  press(43, .command, ",")
+  tab(.onePassword)
+  precondition(!settings.reconnect.isHidden && settings.login.indexOfSelectedItem == 1)
+  choose(settings.login, "App de 1Password")
   waitForUI()
   precondition(!defaults.bool(forKey: "manualOnePassword") && controller.table.numberOfRows == 5)
   precondition(opCalls() == beforeTouch + 3)
@@ -492,12 +572,22 @@ import AppKit
   let mass = calls.appendingPathExtension("mass")
   let wrong = calls.appendingPathExtension("wrong")
   let partial = calls.appendingPathExtension("partial")
-  query("codigo")
   let beforeEnable = opCalls()
-  controller.enableCache()
+  touch.approve = false
+  press(43, .command, ",")
+  choose(settings.access, "Caché cifrada · Todos los elementos")
+  waitForUI()
+  precondition(controller.isLocked && !settings.isVisible)
+  touch.approve = true
+  controller.authenticate()
+  waitForUI()
+  precondition(!hasCache() && opCalls() == beforeEnable)
+  press(43, .command, ",")
+  choose(settings.access, "Caché cifrada · Todos los elementos")
   waitForUI()
   precondition(defaults.bool(forKey: "onePasswordEncryptedCache") && hasCache())
-  precondition(opCalls() == beforeEnable + 2 && controller.search.stringValue == "codigo")
+  precondition(opCalls() == beforeEnable + 2)
+  print("Passed settings navigation, startup, Touch ID setup and authenticated provider changes.")
   choose(vault, "1Password")
   func cachedDetail(_ text: String) -> [DetailField] {
     let before = opCalls()
@@ -565,6 +655,95 @@ import AppKit
   precondition(cachedDetail("Prueba").first?.value == " una\nnota á ")
   press(53)
   precondition(controller.detail == nil && hasCache())
+  // Settings must never turn a locked or temporary session into a longer one.
+  precondition(UnlockDuration.read(defaults) == .everyOpen)
+  precondition(UnlockDuration.allCases.map(\.seconds) == [300, 300, 900, 1800, 3600, nil])
+  press(43, .command, ",")
+  tab(.onePassword)
+  precondition(settings.empty.isEnabled && settings.access.indexOfSelectedItem == 1)
+  try snapshot("settings-provider", window: settings)
+  tab(.security)
+  let duration = settings.durationPicker
+  precondition(settings.isVisible && !panel.isVisible && controller.isLocked)
+  precondition(duration.numberOfItems == 6 && duration.indexOfSelectedItem == 0)
+  try snapshot("settings-default", window: settings)
+  choose(duration, "30 minutos")
+  precondition(UnlockDuration.read(defaults) == .thirty)
+  try snapshot("settings", window: settings)
+  settings.performClose(nil)
+  precondition(!settings.isVisible)
+  controller.toggle()
+  waitForUI()
+  let initialSyncs = syncCount()
+  press(43, .command, ",")
+  tab(.bitwarden)
+  waitForConnection()
+  settings.syncBitwarden.performClick(nil)
+  waitForUI()
+  precondition(syncCount() == initialSyncs + 1 && controller.table.numberOfRows == 12 && opCalls() == beforeCached)
+  press(43, .command, ",")
+  waitForConnection()
+  settings.autoSync.performClick(nil)
+  precondition(defaults.bool(forKey: "syncBitwardenOnUnlock"))
+  controller.sleepLock()
+  let bwOffline = cli.directory.appendingPathComponent("bw-offline")
+  try Data().write(to: bwOffline)
+  controller.toggle()
+  waitForUI()
+  try FileManager.default.removeItem(at: bwOffline)
+  precondition(syncCount() == initialSyncs + 2 && controller.table.numberOfRows == 12 && opCalls() == beforeCached)
+  let timer = controller.expiry!
+  precondition((1790...1800).contains(timer.fireDate.timeIntervalSinceNow))
+  let reads = touch.reads
+  touch.approve = false
+  controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: panel))
+  precondition(!controller.isLocked && !panel.isVisible && controller.table.numberOfRows == 0)
+  controller.toggle()
+  waitForUI()
+  precondition(controller.expiry === timer && controller.table.numberOfRows == 12)
+  precondition(syncCount() == initialSyncs + 2)
+  print("Passed Bitwarden settings, connection checks, independent sync, offline fallback and resume.")
+  choose(vault, "1Password")
+  query("codigo")
+  press(36)
+  precondition(board.string(forType: .string) == "cached secret" && opCalls() == beforeCached)
+  precondition(touch.reads == reads)
+  controller.hide()
+  timer.fire()
+  precondition(controller.isLocked && board.string(forType: .string) == nil)
+  controller.toggle()
+  waitForUI()
+  precondition(controller.isLocked && controller.table.numberOfRows == 0)
+  press(43, .command, ",")
+  waitForConnection()
+  precondition(settings.autoSync.state == .on)
+  settings.autoSync.performClick(nil)
+  tab(.security)
+  precondition(duration.title == "30 minutos")
+  choose(duration, "Hasta bloquear la Mac")
+  touch.approve = true
+  controller.toggle()
+  waitForUI()
+  precondition(!settings.isVisible && !controller.isLocked && controller.expiry == nil)
+  controller.hide()
+  precondition(!controller.isLocked)
+  controller.sleepLock()
+  precondition(controller.isLocked)
+  controller.toggle()
+  waitForUI()
+  press(37, .command, "l")
+  precondition(controller.isLocked)
+  controller.authenticate()
+  waitForUI()
+  press(43, .command, ",")
+  precondition(!controller.isLocked)
+  choose(duration, "Pedir acceso cada vez")
+  precondition(controller.isLocked && UnlockDuration.read(defaults) == .everyOpen)
+  controller.toggle()
+  waitForUI()
+  choose(vault, "1Password")
+  precondition(opCalls() == beforeCached)
+  print("Passed settings, timed reopen, cached copy, expiry, sleep and manual lock.")
   try Data().write(to: rotated)
   controller.opButton.performClick(nil)
   waitForUI()
@@ -614,13 +793,28 @@ import AppKit
   precondition(cachedDetail("viaje").first!.value.hasPrefix("Datos reservados"))
   press(53)
   try FileManager.default.removeItem(at: partial)
-  controller.emptyCache()
+  func answerRemoval(_ response: NSApplication.ModalResponse, _ action: () -> Void) {
+    let answer = Timer(timeInterval: 0.05, repeats: false) { _ in
+      precondition(NSApp.modalWindow != nil)
+      NSApp.stopModal(withCode: response)
+    }
+    RunLoop.main.add(answer, forMode: .modalPanel)
+    action()
+    precondition(!answer.isValid)
+  }
+  press(43, .command, ",")
+  tab(.onePassword)
+  answerRemoval(.alertFirstButtonReturn) { settings.include.performClick(nil) }
+  precondition(settings.include.state == .on && settings.isVisible && hasCache())
+  answerRemoval(.alertSecondButtonReturn) { settings.empty.performClick(nil) }
   waitForUI()
   precondition(!hasCache() && defaults.bool(forKey: "onePasswordEncryptedCache"))
-  controller.opButton.performClick(nil)
+  press(43, .command, ",")
+  settings.load.performClick(nil)
   waitForUI()
   precondition(hasCache())
-  controller.useDirectAccess()
+  press(43, .command, ",")
+  answerRemoval(.alertSecondButtonReturn) { choose(settings.access, "Consulta directa") }
   waitForUI()
   precondition(!hasCache() && !defaults.bool(forKey: "onePasswordEncryptedCache"))
   query("codigo")

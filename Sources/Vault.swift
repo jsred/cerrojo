@@ -228,36 +228,49 @@ final class Bitwarden {
   }
 
   private struct Location: Decodable {
-    let id: UUID?  // The CLI also returns a synthetic "no folder" row.
+    let id: String?
     let name: String
     let organizationId: UUID?
   }
 
+  func sync(_ key: String) throws {
+    _ = try run(["sync"], session: key)
+  }
+
   func index(_ key: String, sync: Bool) throws -> VaultIndex {
-    if sync { _ = try run(["sync"], session: key) }
+    if sync { try self.sync(key) }
     var raw = try run(["list", "items"], session: key)
     defer { raw.resetBytes(in: 0..<raw.count) }
     var index = VaultIndex(entries: try JSONDecoder().decode([Entry].self, from: raw))
 
     // Keep search usable even if the CLI can't resolve a list of names.
-    func locations(_ kind: String) -> [Location] {
+    func locations(_ kind: String) -> [(UUID, Location)] {
       do {
         let data = try run(["list", kind], session: key)
-        return try JSONDecoder().decode([Location].self, from: data)
+        let rows = try JSONDecoder().decode([Location].self, from: data)
+        return rows.compactMap { row in
+          // bw's synthetic "no folder" entry uses null or "" depending on the CLI version.
+          if kind == "folders", (row.id ?? "").isEmpty { return nil }
+          guard let id = row.id.flatMap(UUID.init(uuidString:)) else {
+            index.incomplete = true
+            return nil
+          }
+          return (id, row)
+        }
       } catch {
         index.incomplete = true
         return []
       }
     }
-    for org in locations("organizations") {
-      if let id = org.id { index.organizations[id] = org.name }
+    for (id, org) in locations("organizations") {
+      index.organizations[id] = org.name
     }
-    for folder in locations("folders") {
-      if let id = folder.id { index.folders[id] = folder.name }
+    for (id, folder) in locations("folders") {
+      index.folders[id] = folder.name
     }
     if !index.organizations.isEmpty || index.entries.contains(where: { $0.organizationId != nil }) {
-      for collection in locations("collections") {
-        if let id = collection.id, let org = collection.organizationId {
+      for (id, collection) in locations("collections") {
+        if let org = collection.organizationId {
           index.collections[org, default: [:]][id] = collection.name
         }
       }

@@ -50,7 +50,7 @@ final class ItemForm: NSView {
     save.keyEquivalent = "\r"
     save.keyEquivalentModifierMask = .command
     for button in [save, cancel] { button.controlSize = .large }
-    put(cancel, 224, 1, 122, 40)
+    put(cancel, 208, 1, 122, 40)
     put(save, 346, 1, 128, 40)
 
     locations.append(("Mi bóveda", .personal(nil), "person"))

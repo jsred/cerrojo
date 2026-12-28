@@ -7,12 +7,21 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   NSTableViewDataSource, NSSearchFieldDelegate
 {
   private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-  var openRelease: (URL) -> Void = { _ = NSWorkspace.shared.open($0) }
+  private lazy var updater = UpdateController(defaults)
+  var openRepository: (URL) -> Void = { _ = NSWorkspace.shared.open($0) }
   private let shortcut = Shortcut()
   let panel = VaultPanel()
   private let cli: Bitwarden
   private let op: OnePassword
   private let defaults: UserDefaults
+  private let loginItem: LoginItem
+  private var pendingProviderChange: ProviderChange?
+  private var requestTouchSetup = false
+  private var requestBitwardenSync = false
+  private var syncOnUnlock: Bool {
+    get { defaults.bool(forKey: "syncBitwardenOnUnlock") }
+    set { defaults.set(newValue, forKey: "syncBitwardenOnUnlock") }
+  }
   private var includesOnePassword: Bool {
     get { defaults.bool(forKey: "includeOnePassword") }
     set { defaults.set(newValue, forKey: "includeOnePassword") }
@@ -42,10 +51,12 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   let remember = NSButton(checkboxWithTitle: "Usar Touch ID en esta Mac", target: nil, action: nil)
   init(
     cli: Bitwarden = Bitwarden(), clipboard: Clipboard = Clipboard(), touch: TouchID? = nil,
-    op: OnePassword = OnePassword(), defaults: UserDefaults = .standard
+    op: OnePassword = OnePassword(), defaults: UserDefaults = .standard,
+    loginItem: LoginItem = SMAppService.mainApp
   ) {
     self.op = op
     self.defaults = defaults
+    self.loginItem = loginItem
     self.touch = touch ?? TouchID(directory: cli.directory)
     self.cli = cli
     self.clipboard = clipboard
@@ -54,8 +65,14 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   private let worker = DispatchQueue(label: "local.cerrojo.bw", qos: .userInitiated)
   private var session: String?
   var isLocked: Bool { session == nil }
-  private var sessionUntil = Date.distantPast
-  private var expiry: Timer?
+  private var sessionDuration = UnlockDuration.everyOpen
+  private var sessionUntil: ContinuousClock.Instant?
+  private var sessionValid: Bool {
+    session != nil && (sessionUntil.map { $0 > .now } ?? (sessionDuration == .untilLock))
+  }
+  private var canResume: Bool { sessionDuration != .everyOpen && sessionValid }
+  private(set) lazy var settings = SettingsWindow()
+  private(set) var expiry: Timer?
   private var auth: LAContext?
   private var serial = 0
   private var connected = false
@@ -96,12 +113,33 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     configure()
     shortcut.action = { [weak self] in self?.toggle() }
     hotkeyReady = shortcut.install()
-    item.button?.image = NSImage(
-      systemSymbolName: "lock.shield", accessibilityDescription: "Cerrojo")
+    updateStatusIcon()
+    updater.changed = { [weak self] in
+      guard let self, self.settings.isVisible else { return }
+      self.updater.display(in: self.settings)
+    }
+    updater.canRestart = { [weak self] in
+      guard let self else { return false }
+      return self.isLocked && !self.panel.isVisible && !self.settings.isVisible
+        && !self.busy && !self.checking && self.form == nil && self.auth == nil
+        && !self.clipboard.hasPendingCopy && NSApp.modalWindow == nil
+    }
+    updater.beforeRestart = { [weak self] in
+      self?.shortcut.uninstall()
+      self?.item.button?.isEnabled = false
+    }
+    updater.launchFailed = { [weak self] in
+      guard let self else { return }
+      self.item.button?.isEnabled = true
+      self.hotkeyReady = self.shortcut.install()
+      self.updateStatusIcon()
+    }
+    #if !TESTING
+      updater.start()
+    #endif
     item.button?.target = self
     item.button?.action = #selector(click)
     item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
-    item.button?.toolTip = hotkeyReady ? "Cerrojo · ⌃⌥B" : "Cerrojo"
     NSWorkspace.shared.notificationCenter.addObserver(
       self, selector: #selector(sleepLock), name: NSWorkspace.willSleepNotification, object: nil)
     NSWorkspace.shared.notificationCenter.addObserver(
@@ -214,6 +252,9 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     }
     if mods.contains(.command) {
       switch e.charactersIgnoringModifiers {
+      case ",":
+        showSettings()
+        return true
       case "i":
         viewItem()
         return true
@@ -268,10 +309,16 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     }
   }
   @objc func toggle() {
+    guard NSApp.modalWindow == nil, !updater.restarting else { return }
     if panel.isVisible {
       hide()
       return
     }
+    openPanel()
+  }
+
+  private func openPanel(syncBitwarden: Bool = false) {
+    if settings.isVisible { settings.close() }
     if let button = item.button, let w = button.window, let screen = w.screen,
       w.frame.intersects(screen.frame)
     {
@@ -284,11 +331,15 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     }
     NSApp.activate(ignoringOtherApps: true)
     panel.makeKeyAndOrderFront(nil)
-    if session != nil, sessionUntil > Date() {
+    if canResume {
+      fetch(syncBitwarden ? .bitwarden : .local)
+    } else if sessionValid {
+      requestBitwardenSync = syncBitwarden
       gate()
       authenticate()
     } else {
       check()
+      requestBitwardenSync = syncBitwarden
     }
   }
   func windowDidResignKey(_ notification: Notification) {
@@ -327,6 +378,9 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     message("")
   }
   private func cancelUI() {
+    pendingProviderChange = nil
+    requestTouchSetup = false
+    requestBitwardenSync = false
     fillCacheAfterAuthentication = false
     serial += 1
     busy = false
@@ -348,8 +402,20 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     defer { hiding = false }
     panel.orderOut(nil)
     cancelUI()
-    if pending || cacheKey != nil || touch.saved || !touch.available { discardSession(force: pending) }
+    // Keep only the keys needed to rebuild the panel, never the decrypted directory.
+    opCache = nil
+    if canResume { return }
+    if pending || cacheKey != nil || touch.saved || !touch.available || !sessionValid {
+      discardSession(force: pending)
+    }
   }
+  private func updateStatusIcon() {
+    let description = canResume ? "Cerrojo desbloqueado" : "Cerrojo"
+    item.button?.image = NSImage(systemSymbolName: canResume ? "lock.open" : "lock.shield",
+      accessibilityDescription: description)
+    item.button?.toolTip = hotkeyReady ? description + " · ⌃⌥B" : description
+  }
+
   private func discardSession(force: Bool = false) {
     expiry?.invalidate()
     expiry = nil
@@ -358,9 +424,10 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     cacheKey = nil
     opCache = nil
     cacheReadFailed = false
-    sessionUntil = .distantPast
-    // bw lock revokes the session key. With opt-in persistence, lock the panel
-    // and drop the plaintext key, requiring a new Touch ID approval to recover it.
+    sessionUntil = nil
+    sessionDuration = .everyOpen
+    updateStatusIcon()
+    // Persistent sessions recover the key through Touch ID. Revoke temporary CLI keys.
     if (hadSession || force || busy) && !touch.saved {
       worker.async { [cli] in try? cli.lock() }
     }
@@ -376,6 +443,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     lock()
   }
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    updater.stop()
     sleepLock()
     worker.async {
       DispatchQueue.main.async { NSApp.reply(toApplicationShouldTerminate: true) }
@@ -451,10 +519,10 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
         bio ? #selector(usePassword) : #selector(check))
       body.put(secondary, 92, 52, 306, 34)
     }
-    message(
-      connected
-        ? "Bloqueo a los 5 minutos o con ⌘L."
-        : "El perfil de Cerrojo es independiente de la app oficial.")
+    let duration = UnlockDuration.read(defaults)
+    let policy = duration == .everyOpen ? "Bloqueo a los 5 minutos o con ⌘L."
+      : "Acceso · " + duration.title + " · ⌘L para bloquear"
+    message(connected ? policy : "El perfil de Cerrojo es independiente de la app oficial.")
   }
   @objc func usePassword() {
     manual = true
@@ -492,12 +560,22 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     var simulateTerminal: ((String) -> Void)?
   #endif
 
+  private func terminalError(_ text: String) {
+    if panel.isVisible {
+      message(text, error: true)
+    } else {
+      let alert = NSAlert()
+      alert.messageText = text
+      alert.runModal()
+    }
+  }
+
   private func openTerminal(_ resource: String) {
     #if TESTING
       if let simulateTerminal { hide(); simulateTerminal(resource); return }
     #endif
     guard let url = Bundle.main.url(forResource: resource, withExtension: "command") else {
-      message("No se encontró el asistente de conexión.", error: true)
+      terminalError("No se encontró el asistente de conexión.")
       return
     }
     if let terminal = NSWorkspace.shared.urlForApplication(
@@ -508,13 +586,13 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
       ) { [weak self] _, error in
         if error != nil {
           DispatchQueue.main.async {
-            self?.message("No se pudo abrir Terminal.", error: true)
+            self?.terminalError("No se pudo abrir Terminal.")
           }
         }
       }
       hide()
     } else {
-      message("No se pudo abrir Terminal.", error: true)
+      terminalError("No se pudo abrir Terminal.")
     }
   }
   @objc private func check() {
@@ -533,12 +611,17 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
         self.checking = false
         self.connected = status.map { $0.status != "unauthenticated" } ?? false
         self.account = self.connected ? status?.userId : nil
-        if self.account == nil { self.clearOnePasswordLogin() }
+        if self.account == nil {
+          self.clearOnePasswordLogin()
+          self.pendingProviderChange = nil
+          self.requestBitwardenSync = false
+        }
         if status?.status == "unauthenticated" {
           self.cacheEnabled = false
           try? self.touch.forget()
         }
-        self.remember.state = self.touch.saved ? .on : .off
+        self.remember.state = self.touch.saved || self.requestTouchSetup ? .on : .off
+        self.requestTouchSetup = false
         self.gate()
         if status == nil {
           self.message("Revisá que bitwarden-cli esté instalado con Homebrew.", error: true)
@@ -593,12 +676,24 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
 
   private func beginSession(_ key: String) {
     session = key
-    sessionUntil = Date().addingTimeInterval(300)
+    sessionDuration = UnlockDuration.read(defaults)
     expiry?.invalidate()
-    let timer = Timer(timeInterval: 300, repeats: false) { [weak self] _ in self?.lock() }
-    RunLoop.main.add(timer, forMode: .common)
-    expiry = timer
-    fetch(sync: false)
+    expiry = nil
+    sessionUntil = nil
+    if let seconds = sessionDuration.seconds {
+      sessionUntil = .now.advanced(by: .seconds(seconds))
+      let timer = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in self?.lock() }
+      RunLoop.main.add(timer, forMode: .common)
+      expiry = timer
+    }
+    updateStatusIcon()
+    fetchAfterUnlock()
+  }
+
+  private func fetchAfterUnlock() {
+    let sync = requestBitwardenSync || syncOnUnlock
+    requestBitwardenSync = false
+    fetch(sync ? .bitwarden : .local)
   }
 
   @objc func authenticate() {
@@ -619,18 +714,16 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
           self.message("Touch ID cancelado. Podés volver a intentarlo.")
           return
         }
-        if self.session != nil && self.sessionUntil > Date() {
+        if self.sessionValid {
           self.auth = nil
           context.invalidate()
-          self.fetch(sync: false)
+          self.fetchAfterUnlock()
           return
         }
         guard let account = self.account, self.touch.saved else { self.usePassword(); return }
-        let loadCache = self.includesOnePassword && self.cacheEnabled
-        self.worker.async { [weak self, touch = self.touch, directory = self.cli.directory] in
+        self.worker.async { [weak self, touch = self.touch] in
           let result = try? touch.recover(account: account, context: context)
           context.invalidate()
-          let cache = loadCache ? result.flatMap { try? OnePasswordCache(directory: directory, key: $0.cacheKey) } : nil
           DispatchQueue.main.async { [weak self] in
             guard let self, self.serial == id, self.auth === context else { return }
             self.auth = nil
@@ -640,8 +733,6 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
               return
             }
             self.cacheKey = result.cacheKey
-            self.opCache = cache
-            self.cacheReadFailed = loadCache && cache == nil
             self.beginSession(result.token)
           }
         }
@@ -650,18 +741,23 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   }
   @objc func sync() {
     guard showingVault, !busy else { return }
-    fetch(sync: true)
+    fetch(.all)
   }
-  private func fetch(sync: Bool) {
-    guard let key = session, sessionUntil > Date() else {
+  private enum FetchMode { case local, bitwarden, all }
+
+  private func fetch(_ mode: FetchMode = .local) {
+    guard let key = session, sessionValid else {
       lock()
       return
     }
     busy = true
     let id = serial
-    let populate = fillCacheAfterAuthentication || (self.opCache != nil && opLogin != nil && hasManualSession())
+    let syncAll = mode == .all
+    let restoreKey = includesOnePassword && cacheEnabled && opCache == nil ? cacheKey : nil
+    let populate = fillCacheAfterAuthentication
+      || ((opCache != nil || restoreKey != nil) && opLogin != nil && hasManualSession())
     fillCacheAfterAuthentication = false
-    let snapshot = includesOnePassword && !sync ? opIndex : nil
+    let snapshot = includesOnePassword && !syncAll ? opIndex : nil
     let owner = account
     let previousType = category
     let previousVault = vault
@@ -671,9 +767,12 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     spin.style = .spinning
     body.put(spin, 229, 158, 32, 32)
     spin.startAnimation(nil)
-    message(sync ? "Sincronizando con Bitwarden…" : "Leyendo elementos…")
+    message(mode != .local ? "Sincronizando con Bitwarden…" : "Leyendo elementos…")
     worker.async { [weak self, cli] in
-      var result = try? cli.index(key, sync: sync)
+      let cache = restoreKey.flatMap { try? OnePasswordCache(directory: cli.directory, key: $0) }
+      // Keep the local index usable when a Bitwarden-only refresh fails.
+      let syncFailed = mode == .bitwarden && (try? cli.sync(key)) == nil
+      var result = try? cli.index(key, sync: syncAll)
       // Ordinary unlocks restore local data without launching op.
       let restored: Bool
       if result != nil, let snapshot, let owner,
@@ -687,29 +786,43 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
       DispatchQueue.main.async { [weak self] in
         guard let self, self.serial == id else { return }
         self.busy = false
-        guard let result = records, self.sessionUntil > Date() else {
-          if !sync && self.touch.saved { self.usePassword() } else { self.lock() }
+        guard let result = records, self.sessionValid else {
+          if !syncAll && self.touch.saved { self.usePassword() } else { self.lock() }
           self.message(
-            sync
+            syncAll
               ? "Falló la sincronización. Revisá tu conexión."
               : "No se pudo leer la bóveda. Volvé a conectarte.", error: true)
           return
         }
+        if restoreKey != nil {
+          self.opCache = cache
+          self.cacheReadFailed = cache == nil
+        }
         if !restored {
           self.opIndex = nil
-          if !sync, snapshot != nil { self.opSession = nil }
+          if !syncAll, snapshot != nil { self.opSession = nil }
         }
         var records = result
-        if !sync, !restored, let cache = self.opCache { records.addOnePassword(cache.entries) }
+        if !syncAll, !restored, let cache = self.opCache { records.addOnePassword(cache.entries) }
+        let reportSync = mode == .bitwarden && !self.saveFailed && !self.cacheReadFailed
+          && !records.incomplete && !populate && self.pendingProviderChange == nil
         self.loadProviders(records, vault: previousVault, folder: previousFolder,
-          category: previousType, query: "", source: sync ? .sync : .unlock)
-        if populate && !sync && self.opCache != nil { self.refreshOnePassword() }
+          category: previousType, query: "", source: syncAll ? .sync : .unlock)
+        if reportSync {
+          self.message(syncFailed ? "Sin sincronizar. Datos locales." : "Bitwarden sincronizado.", error: syncFailed)
+        }
+        if let change = self.pendingProviderChange, !syncAll {
+          self.pendingProviderChange = nil
+          self.applyProviderChange(change)
+        } else if populate && !syncAll && self.opCache != nil {
+          self.refreshOnePassword()
+        }
       }
     }
   }
 
   @objc func enableCache() {
-    guard showingVault, !busy, sessionUntil > Date(), includesOnePassword else { return }
+    guard showingVault, !busy, sessionValid, includesOnePassword else { return }
     guard touch.saved && touch.available else {
       message("Activá Touch ID al desbloquear.", error: true)
       return
@@ -740,7 +853,13 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
       cacheReadFailed = false
       return true
     } catch {
-      message("No se pudo borrar la caché de 1Password.", error: true)
+      if settings.isVisible {
+        let alert = NSAlert()
+        alert.messageText = "No se pudo borrar la caché de 1Password."
+        alert.runModal()
+      } else {
+        message("No se pudo borrar la caché de 1Password.", error: true)
+      }
       return false
     }
   }
@@ -748,13 +867,13 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   @objc func useDirectAccess() {
     guard showingVault, !busy, cacheEnabled, eraseCache() else { return }
     cacheEnabled = false
-    fetch(sync: false)
+    fetch()
   }
 
   @objc func emptyCache() {
     guard showingVault, !busy, cacheEnabled, let cacheKey, eraseCache() else { return }
     opCache = try? OnePasswordCache(directory: cli.directory, key: cacheKey)
-    fetch(sync: false)
+    fetch()
   }
 
   private func clearOnePasswordLogin() {
@@ -764,7 +883,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   }
 
   @objc func startOnePasswordLogin() {
-    guard showingVault, !busy, let account, sessionUntil > Date() else { return }
+    guard showingVault, !busy, let account, sessionValid else { return }
     if !usesManualLogin && cacheEnabled && !eraseCache() { return }
     do {
       clearOnePasswordLogin()
@@ -785,7 +904,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     }
     clearOnePasswordLogin()
     usesManualLogin = false
-    if opCache != nil { refreshOnePassword() } else { fetch(sync: false) }
+    if opCache != nil { refreshOnePassword() } else { fetch() }
   }
 
   private func hasManualSession() -> Bool {
@@ -823,7 +942,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
 
   @objc private func refreshOnePassword() {
     guard showingVault, !busy else { return }
-    guard sessionUntil > Date() else { lock(); return }
+    guard sessionValid else { lock(); return }
     if includesOnePassword && usesManualLogin && !hasManualSession() {
       startOnePasswordLogin()
       return
@@ -850,7 +969,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     opButton.isEnabled = true
     if cacheReadFailed {
       opButton.title = "Cargar 1Password"
-      message("Caché ilegible. Borrala desde ⋯.", error: true)
+      message("Borrá la caché en Configuración.", error: true)
     } else if let cache = opCache {
       let renew = usesManualLogin && !hasManualSession()
       opButton.title = renew ? "Conectar 1Password" : cache.count == 0 ? "Cargar 1Password" : "Actualizar 1Password"
@@ -968,7 +1087,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
         busy = false
         completion(.failure(VaultError.invalid))
         if showingVault { listMessage() }
-        message("Iniciá sesión en ⋯ → 1Password sin huella.", error: true)
+        message("Iniciá sesión en Configuración → 1Password.", error: true)
         return
       }
       client = op.signedIn(with: token)
@@ -984,7 +1103,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
         guard let self, self.opRequest === request else { return }
         self.opRequest = nil
         self.busy = false
-        guard self.sessionUntil > Date() else { self.lock(); return }
+        guard self.sessionValid else { self.lock(); return }
         if self.body.isHidden {
           let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
           guard NSApp.isActive || front.hasPrefix("com.1password.") else { self.hide(); return }
@@ -997,7 +1116,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
         completion(request.isCancelled ? .failure(CancellationError()) : result)
         if self.usesManualLogin, !request.isCancelled, case .failure(VaultError.failed) = result,
           self.showingVault {
-          self.message("Revisá el acceso en ⋯ → 1Password sin huella.", error: true)
+          self.message("Revisá Configuración → 1Password.", error: true)
         }
       }
     }
@@ -1184,7 +1303,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
 
   @objc func newItem() {
     guard showingVault, !busy else { return }
-    guard sessionUntil > Date() else { lock(); return }
+    guard sessionValid else { lock(); return }
     openOverlay("Nuevo elemento", height: 640)
     let editor = ItemForm(frame: body.bounds, index: index, vault: vault, folder: folder)
     form = editor
@@ -1255,7 +1374,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
 
   @objc func saveItem() {
     guard let form, let key = session, !busy, form.save.isEnabled else { return }
-    guard sessionUntil > Date() else { lock(); return }
+    guard sessionValid else { lock(); return }
     panel.makeFirstResponder(nil)
     guard let item = form.draft() else {
       message("Elegí una bóveda donde guardar el elemento.", error: true)
@@ -1269,7 +1388,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     let provider = item.destination.isOnePassword ? "1Password" : "Bitwarden"
     message("Guardando en " + provider + "…")
     func finish(_ id: String?) {
-      guard sessionUntil > Date() else { lock(); return }
+      guard sessionValid else { lock(); return }
       guard let id else {
         form.setBusy(false)
         message("Guardado sin confirmar. Revisá la bóveda antes de reintentar.", error: true)
@@ -1349,7 +1468,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
 
   @objc func viewItem() {
     guard showingVault, !busy, let entry = selected, let key = session else { return }
-    guard sessionUntil > Date() else { lock(); return }
+    guard sessionValid else { lock(); return }
     openOverlay("Detalle", height: 555)
     let source = entry.onePasswordVault.map { "1Password · " + $0.name }
       ?? "Bitwarden · " + (entry.organizationId.flatMap { index.organizations[$0] } ?? "Mi bóveda")
@@ -1360,12 +1479,12 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     view.back.action = #selector(backToResults)
     view.copyValue = { [weak self] value in
       guard let self else { return }
-      guard self.sessionUntil > Date() else { self.lock(); return }
+      guard self.sessionValid else { self.lock(); return }
       self.copy(value, success: "Dato copiado")
     }
     message("↑ ↓ para desplazarte · Esc para volver · ⌘L para bloquear")
     func finish(_ fields: [DetailField]?) {
-      guard sessionUntil > Date() else { lock(); return }
+      guard sessionValid else { lock(); return }
       view.show(fields)
       if fields == nil { message("Volvé a la lista y probá sincronizar con ⌘R.", error: true) }
     }
@@ -1402,7 +1521,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   private func copyField(_ field: Field) {
     guard showingVault, !busy, let entry = selected, entry.isLogin, let key = session
     else { return }
-    guard sessionUntil > Date() else {
+    guard sessionValid else {
       lock()
       return
     }
@@ -1416,7 +1535,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     table.isEnabled = false
     let cached = field != .totp && opCache?.record(entry) != nil
     func finish(_ value: String?) {
-      guard showingVault, sessionUntil > Date() else { lock(); return }
+      guard showingVault, sessionValid else { lock(); return }
       busy = false
       opButton.isEnabled = true
       typePicker.isEnabled = true
@@ -1466,9 +1585,132 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
       message("No se pudo copiar.", error: true)
     }
   }
+  private var canConfigure: Bool { !busy && !checking && form == nil }
+
+  @objc private func showSettings() {
+    guard canConfigure else { return }
+    if panel.isVisible { hide() }
+    settings.onChange = { [weak self] duration in
+      guard let self, duration != UnlockDuration.read(self.defaults) else { return }
+      self.lock()
+      self.defaults.set(duration.rawValue, forKey: UnlockDuration.preference)
+      self.refreshSettings()
+    }
+    settings.onLock = { [weak self] in self?.lock() }
+    settings.onCommand = { [weak self] command in self?.applySetting(command) }
+    refreshSettings()
+    settings.present()
+  }
+
+  private func refreshSettings() {
+    updater.display(in: settings)
+    settings.configure(duration: UnlockDuration.read(defaults), startupState: loginItem.menuState,
+      syncOnUnlock: syncOnUnlock, touchSaved: touch.saved, touchAvailable: touch.available,
+      included: includesOnePassword, cached: cacheEnabled, manual: usesManualLogin)
+  }
+
+  private func confirmRemoval(_ question: String, detail: String) -> Bool {
+    let alert = NSAlert()
+    alert.alertStyle = .warning
+    alert.messageText = question
+    alert.informativeText = detail
+    alert.addButton(withTitle: "Cancelar")
+    alert.addButton(withTitle: "Continuar").hasDestructiveAction = true
+    return alert.runModal() == .alertSecondButtonReturn
+  }
+
+  private func applySetting(_ command: SettingsWindow.Command) {
+    guard settings.isVisible, !panel.isVisible, canConfigure else { return }
+    defer { if settings.isVisible { refreshSettings() } }
+    let removal = "Se borrarán las copias locales de 1Password. Los originales seguirán en tus bóvedas."
+    switch command {
+    case .startup: toggleLoginItem()
+    case .automaticUpdates(let enabled): updater.automatic = enabled
+    case .updates:
+      if updater.ready {
+        settings.close()
+        sleepLock()
+      }
+      updater.performAction()
+    case .repository:
+      settings.close()
+      showRepository()
+    case .check:
+      guard settings.check.isEnabled else { return }
+      settings.setConnection(.checking)
+      worker.async { [weak self, cli] in
+        let connected = try? cli.connected()
+        DispatchQueue.main.async { [weak self] in
+          self?.settings.setConnection(connected.map { $0 ? .connected : .disconnected } ?? .unavailable)
+        }
+      }
+    case .connect:
+      settings.close()
+      connect()
+    case .autoSync(let enabled): syncOnUnlock = enabled
+    case .syncBitwarden: openPanel(syncBitwarden: true)
+    case .logout:
+      settings.close()
+      logout()
+    case .touch:
+      if touch.saved {
+        guard confirmRemoval("¿Desactivar Touch ID y bloquear Cerrojo?",
+          detail: "Vas a necesitar la contraseña maestra para volver a entrar." + (cacheEnabled ? " " + removal : "")) else { return }
+        disableTouch()
+      } else {
+        sleepLock()
+        toggle()
+        requestTouchSetup = true
+      }
+    case .include:
+      if includesOnePassword && cacheEnabled {
+        guard confirmRemoval("¿Dejar de incluir 1Password?", detail: removal) else { return }
+      }
+      toggleOnePassword()
+    case .provider(let change):
+      switch change {
+      case .load: guard includesOnePassword else { return }
+      case .cache:
+        guard !cacheEnabled else { return }
+        guard touch.saved && touch.available else {
+          settings.showSecurity()
+          return
+        }
+      case .direct:
+        guard cacheEnabled, confirmRemoval("¿Cambiar a consulta directa?", detail: removal) else { return }
+      case .empty:
+        guard cacheEnabled, confirmRemoval("¿Vaciar la caché de 1Password?", detail: removal) else { return }
+      case .manual, .desktop:
+        if change == .desktop && !usesManualLogin { return }
+        if cacheEnabled && (change == .manual) != usesManualLogin {
+          guard confirmRemoval("¿Cambiar el inicio de sesión de 1Password?", detail: removal) else { return }
+        }
+      }
+      // The panel owns authentication and progress. Only its next successful
+      // unlock may apply this choice. Closing or locking cancels the request.
+      toggle()
+      pendingProviderChange = change
+    }
+  }
+
+  private func applyProviderChange(_ change: ProviderChange) {
+    guard showingVault, sessionValid, !busy else { return }
+    switch change {
+    case .load: refreshOnePassword()
+    case .cache: enableCache()
+    case .direct: useDirectAccess()
+    case .empty: emptyCache()
+    case .manual: startOnePasswordLogin()
+    case .desktop: useOnePasswordApp()
+    }
+  }
+
   @objc private func generate() {
     guard !busy, !checking else { return }
-    if !panel.isVisible {
+    if !panel.isVisible && canResume {
+      toggle()
+    } else if !panel.isVisible {
+      if settings.isVisible { settings.close() }
       NSApp.activate(ignoringOtherApps: true)
       panel.center()
       panel.makeKeyAndOrderFront(nil)
@@ -1488,46 +1730,8 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     row("Generar y copiar contraseña", #selector(generate), "g", enabled: !busy && !checking)
     row("Bloquear ahora", #selector(lock), "l", enabled: session != nil)
     menu.addItem(.separator())
-    row("Incluir 1Password", #selector(toggleOnePassword), enabled: !busy && !checking && form == nil && detail == nil)
-    menu.items.last?.state = includesOnePassword ? .on : .off
-    if includesOnePassword {
-      let access = NSMenu(title: "Acceso a 1Password")
-      access.autoenablesItems = false
-      func choice(_ name: String, _ action: Selector, checked: Bool = false) {
-        let item = access.addItem(withTitle: name, action: action, keyEquivalent: "")
-        item.target = self
-        item.state = checked ? .on : .off
-        item.isEnabled = showingVault && !busy
-      }
-      let hasCopies = (opCache?.count ?? 0) > 0
-      choice(hasCopies ? "Consulta directa (borra la caché)" : "Consulta directa",
-        #selector(useDirectAccess), checked: !cacheEnabled)
-      choice("Caché cifrada · Todos los elementos", #selector(enableCache), checked: cacheEnabled)
-      if cacheEnabled {
-        access.addItem(.separator())
-        choice("Vaciar caché", #selector(emptyCache))
-      }
-      let parent = menu.addItem(withTitle: access.title, action: nil, keyEquivalent: "")
-      parent.submenu = access
-    }
-    let changingLogin = (opCache?.count ?? 0) > 0
-    row(changingLogin && !usesManualLogin ? "Inicio manual (borra la caché)…" : "1Password sin huella…",
-      #selector(startOnePasswordLogin), enabled: showingVault && !busy)
-    menu.items.last?.state = usesManualLogin ? .on : .off
-    if usesManualLogin {
-      row(changingLogin ? "Volver a la app de 1Password (borra la caché)" : "Volver a la app de 1Password",
-        #selector(useOnePasswordApp), enabled: showingVault && !busy)
-    }
-    row("Abrir al iniciar sesión", #selector(toggleLoginItem))
-    menu.items.last?.state = SMAppService.mainApp.menuState
-    row("Comprobar conexión", #selector(check), enabled: !busy && panel.isVisible && session == nil)
-    if touch.saved {
-      row("Desactivar Touch ID y bloquear", #selector(disableTouch), enabled: !busy && !checking)
-    }
-    if connected {
-      row("Cerrar sesión de Cerrojo…", #selector(logout), enabled: !busy && !checking)
-    }
-    row("Ver última versión en GitHub…", #selector(checkUpdates), enabled: !busy && !checking)
+    row("Configuración…", #selector(showSettings), ",", enabled: canConfigure)
+    menu.addItem(.separator())
     row("Salir de Cerrojo", #selector(quit), "q")
     menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY), in: sender)
   }
@@ -1535,7 +1739,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     let alert = NSAlert()
     alert.messageText = "No se pudo cambiar el inicio automático de Cerrojo"
     do {
-      switch try SMAppService.mainApp.toggleRegistration() {
+      switch try loginItem.toggleRegistration() {
       case .enabled, .notRegistered: return
       case .requiresApproval:
         sleepLock()
@@ -1551,9 +1755,9 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     }
     alert.runModal()
   }
-  @objc func checkUpdates() {
+  func showRepository() {
     sleepLock()
-    openRelease(URL(string: "https://github.com/jsred/cerrojo/releases/latest")!)
+    openRepository(AppUpdate.repository)
   }
   @objc private func logout() {
     sleepLock()
