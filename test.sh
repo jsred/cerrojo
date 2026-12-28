@@ -6,6 +6,7 @@ zsh -n Conectar.command
 zsh -n Conectar-1Password.command
 python3 Tests/manual_login.py
 mkdir -p "$out/profiles"
+cp assets/mark-github-16.svg "$out/"
 swiftc -parse-as-library -D TESTING -swift-version 5 -target arm64-apple-macos14.0 \
     -profile-generate -profile-coverage-mapping \
     Sources/*.swift Tests/*.swift -o "$out/test"

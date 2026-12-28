@@ -6,6 +6,9 @@ import subprocess
 import sys
 
 binary = Path(sys.argv[1]) / "Contents/MacOS/Cerrojo"
+for asset in ("mark-github-16.svg", "Octicons-LICENSE"):
+    if (binary.parent.parent / "Resources" / asset).read_bytes() != (Path("assets") / asset).read_bytes():
+        sys.exit(f"Incorrect bundled asset: {asset}")
 if not os.access(binary.parent.parent / "Resources/Conectar-1Password.command", os.X_OK):
     sys.exit("Missing executable 1Password sign-in script")
 identifier = "11111111-1111-4111-8111-111111111111"

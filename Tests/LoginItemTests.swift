@@ -7,7 +7,7 @@ final class MockLoginItem: LoginItem {
   var fails = false
 
   func register() throws {
-    precondition(status == .notRegistered)
+    precondition(status == .notRegistered || status == .notFound)
     if fails { throw Failure.denied }
     status = needsApproval ? .requiresApproval : .enabled
   }
@@ -22,26 +22,29 @@ final class MockLoginItem: LoginItem {
 func loginItemTests() throws {
   let item = MockLoginItem()
   precondition(item.menuState == .off)
-  let enabled = try item.toggleRegistration()
+  let enabled = try item.setEnabled(true)
   precondition(enabled == .enabled && item.menuState == .on)
-  let disabled = try item.toggleRegistration()
+  let disabled = try item.setEnabled(false)
   precondition(disabled == .notRegistered && item.menuState == .off)
 
   item.needsApproval = true
-  let pending = try item.toggleRegistration()
+  let pending = try item.setEnabled(true)
   precondition(pending == .requiresApproval && item.menuState == .mixed)
-  for status in [pending, .notFound] {
-    item.status = status
-    let unchanged = try item.toggleRegistration()
-    precondition(unchanged == status)
-  }
+  let unchanged = try item.setEnabled(true)
+  precondition(unchanged == .requiresApproval)
+  item.status = .notFound
   precondition(item.menuState == .off)
+  item.needsApproval = false
+  let firstRegistration = try item.setEnabled(true)
+  precondition(firstRegistration == .enabled)
+  let alreadyEnabled = try item.setEnabled(true)
+  precondition(alreadyEnabled == .enabled)
 
   item.fails = true
-  for status in [SMAppService.Status.enabled, .notRegistered] {
+  for status in [SMAppService.Status.enabled, .notRegistered, .notFound] {
     item.status = status
     do {
-      _ = try item.toggleRegistration()
+      _ = try item.setEnabled(status != .enabled)
       fatalError("Expected a login item error")
     } catch MockLoginItem.Failure.denied {}
     precondition(item.status == status)

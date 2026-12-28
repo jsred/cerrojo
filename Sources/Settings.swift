@@ -40,7 +40,7 @@ enum ProviderChange {
 
 final class SettingsWindow: NSWindow {
   enum Command {
-    case startup, check, connect, logout, syncBitwarden, autoSync(Bool)
+    case startup(Bool), check, connect, logout, syncBitwarden, autoSync(Bool)
     case updates, automaticUpdates(Bool), repository, touch, include, provider(ProviderChange)
   }
 
@@ -62,7 +62,7 @@ final class SettingsWindow: NSWindow {
   let signOut = NSButton(title: "Cerrar sesión de Cerrojo…", target: nil, action: nil)
   let updates = NSButton(title: "Buscar actualizaciones", target: nil, action: nil)
   let automaticUpdates = NSButton(checkboxWithTitle: "Instalar actualizaciones automáticamente", target: nil, action: nil)
-  let repository = NSButton(title: "Ver repositorio en GitHub ↗", target: nil, action: nil)
+  let repository = NSButton()
   let version = label("", 13, .regular, .secondaryLabelColor)
   let updateStatus = NSTextField(wrappingLabelWithString: "")
   let durationPicker = NSPopUpButton()
@@ -81,6 +81,12 @@ final class SettingsWindow: NSWindow {
   var onChange: ((UnlockDuration) -> Void)?
   var onLock: (() -> Void)?
   var onCommand: ((Command) -> Void)?
+  var onFocus: (() -> Void)?
+
+  override func becomeKey() {
+    super.becomeKey()
+    onFocus?()
+  }
 
   init() {
     super.init(contentRect: NSRect(x: 0, y: 0, width: 536, height: 456),
@@ -135,7 +141,6 @@ final class SettingsWindow: NSWindow {
 
     let general = pages[Section.general.rawValue]
     heading(general, "Inicio", "power", 298)
-    startup.allowsMixedState = true
     general.put(startup, 26, 258, 480, 26)
     line(general, 238)
     heading(general, "Actualizaciones", "arrow.down.circle", 193)
@@ -143,12 +148,20 @@ final class SettingsWindow: NSWindow {
     general.put(version, 300, 193, 210, 22)
     general.put(automaticUpdates, 26, 151, 480, 26)
     help(general, "", 101, field: updateStatus)
-    general.put(updates, 20, 64, 222, 34)
-    line(general, 48)
+    general.put(updates, 20, 50, 222, 34)
+    let repositoryLabel = "Ver repositorio en GitHub"
+    let mark = Bundle.main.url(forResource: "mark-github-16", withExtension: "svg")
+      .flatMap { NSImage(contentsOf: $0) }
+    mark?.size = NSSize(width: 22, height: 22)
+    mark?.isTemplate = true
+    repository.title = ""
+    repository.image = mark ?? NSImage(systemSymbolName: "link", accessibilityDescription: repositoryLabel)
+    repository.imagePosition = .imageOnly
     repository.isBordered = false
-    repository.contentTintColor = .linkColor
-    repository.alignment = .left
-    general.put(repository, 26, 8, 238, 30)
+    repository.contentTintColor = .labelColor
+    repository.toolTip = repositoryLabel
+    repository.setAccessibilityLabel(repositoryLabel)
+    general.put(repository, 482, 50, 34, 34)
 
     let security = pages[Section.security.rawValue]
     heading(security, "Bloqueo automático", "lock.shield.fill", 298)
@@ -226,10 +239,15 @@ final class SettingsWindow: NSWindow {
     syncBitwarden.isEnabled = state == .connected
   }
 
-  func configure(duration: UnlockDuration, startupState: NSControl.StateValue, syncOnUnlock: Bool,
-    touchSaved: Bool, touchAvailable: Bool, included: Bool, cached: Bool, manual: Bool) {
+  func setStartupState(_ startupState: NSControl.StateValue) {
+    startup.allowsMixedState = startupState == .mixed
     startup.state = startupState
     startup.title = startupState == .mixed ? "Abrir al iniciar sesión · Autorizar en Ajustes del Sistema…" : "Abrir al iniciar sesión"
+  }
+
+  func configure(duration: UnlockDuration, startupState: NSControl.StateValue, syncOnUnlock: Bool,
+    touchSaved: Bool, touchAvailable: Bool, included: Bool, cached: Bool, manual: Bool) {
+    setStartupState(startupState)
     autoSync.state = syncOnUnlock ? .on : .off
     durationPicker.selectItem(withTitle: duration.title)
     explanation.stringValue = duration.hint
@@ -268,7 +286,7 @@ final class SettingsWindow: NSWindow {
     case durationPicker:
       let index = durationPicker.indexOfSelectedItem
       if UnlockDuration.allCases.indices.contains(index) { onChange?(UnlockDuration.allCases[index]) }
-    case startup: onCommand?(.startup)
+    case startup: onCommand?(.startup(startup.state == .on))
     case check: onCommand?(.check)
     case connect: onCommand?(.connect)
     case autoSync: onCommand?(.autoSync(autoSync.state == .on))

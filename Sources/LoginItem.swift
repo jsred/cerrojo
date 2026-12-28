@@ -18,12 +18,17 @@ extension LoginItem {
     }
   }
 
-  // macOS can require approval even after a successful registration.
-  func toggleRegistration() throws -> SMAppService.Status {
-    switch status {
-    case .enabled: try unregister()
-    case .notRegistered: try register()
-    default: break
+  func setEnabled(_ enabled: Bool) throws -> SMAppService.Status {
+    let current = status
+    switch current {
+    case .enabled where !enabled:
+      try unregister()
+    case .notRegistered, .notFound:
+      // macOS can report .notFound before the first main-app registration.
+      guard enabled else { return current }
+      try register()
+    default:
+      return current
     }
     return status
   }

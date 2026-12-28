@@ -148,7 +148,9 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     DistributedNotificationCenter.default().addObserver(
       self, selector: #selector(sleepLock), name: Notification.Name("com.apple.screenIsLocked"),
       object: nil)
-    if CommandLine.arguments.contains("--welcome") {
+    if CommandLine.arguments.contains("--settings") {
+      DispatchQueue.main.async { [weak self] in self?.showSettings() }
+    } else if CommandLine.arguments.contains("--welcome") {
       DispatchQueue.main.async { [weak self] in self?.toggle() }
     }
   }
@@ -1597,6 +1599,10 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
       self.refreshSettings()
     }
     settings.onLock = { [weak self] in self?.lock() }
+    settings.onFocus = { [weak self] in
+      guard let self else { return }
+      self.settings.setStartupState(self.loginItem.menuState)
+    }
     settings.onCommand = { [weak self] command in self?.applySetting(command) }
     refreshSettings()
     settings.present()
@@ -1624,7 +1630,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     defer { if settings.isVisible { refreshSettings() } }
     let removal = "Se borrarán las copias locales de 1Password. Los originales seguirán en tus bóvedas."
     switch command {
-    case .startup: toggleLoginItem()
+    case .startup(let enabled): setLoginItem(enabled)
     case .automaticUpdates(let enabled): updater.automatic = enabled
     case .updates:
       if updater.ready {
@@ -1735,25 +1741,29 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     row("Salir de Cerrojo", #selector(quit), "q")
     menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY), in: sender)
   }
-  @objc private func toggleLoginItem() {
+  private func setLoginItem(_ enabled: Bool) {
     let alert = NSAlert()
     alert.messageText = "No se pudo cambiar el inicio automático de Cerrojo"
     do {
-      switch try loginItem.toggleRegistration() {
-      case .enabled, .notRegistered: return
+      switch try loginItem.setEnabled(enabled) {
+      case .enabled where enabled, .notRegistered where !enabled, .notFound where !enabled:
+        return
       case .requiresApproval:
         sleepLock()
         SMAppService.openSystemSettingsLoginItems()
         return
-      case .notFound:
-        alert.informativeText = "macOS no encontró Cerrojo. Probá abrir la app desde Aplicaciones."
-      @unknown default:
-        alert.informativeText = "macOS no pudo confirmar el estado del ítem de inicio."
+      default:
+        alert.informativeText = "macOS no confirmó el cambio. Revisá los ítems de inicio en Ajustes del Sistema."
       }
     } catch {
       alert.informativeText = error.localizedDescription
     }
-    alert.runModal()
+    alert.addButton(withTitle: "Aceptar")
+    alert.addButton(withTitle: "Abrir Ajustes del Sistema…")
+    if alert.runModal() == .alertSecondButtonReturn {
+      sleepLock()
+      SMAppService.openSystemSettingsLoginItems()
+    }
   }
   func showRepository() {
     sleepLock()
