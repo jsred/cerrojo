@@ -23,14 +23,15 @@ struct DetailField: Equatable, Codable {
       let item = try JSONSerialization.jsonObject(with: raw) as? Object else { throw VaultError.invalid }
 
     var fields = [DetailField]()
-    func add(_ label: String, _ value: Any?, hidden: Bool = false) {
+    func add(_ label: String, _ value: Any?, hidden: Bool = false, role: Field? = nil) {
       guard let text = value as? String, !text.isEmpty else { return }
-      fields.append(DetailField(label: label, value: text, concealed: hidden))
+      fields.append(DetailField(label: label, value: text, concealed: hidden, loginField: role))
     }
     func section(_ key: String, _ names: [String]) {
       guard let object = item[key] as? Object else { return }
       for name in names {
-        add(labels[name] ?? name, object[name], hidden: secrets.contains(name))
+        add(labels[name] ?? name, object[name], hidden: secrets.contains(name),
+          role: key == "login" ? Field(rawValue: name) : nil)
       }
     }
     switch kind {

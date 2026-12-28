@@ -24,23 +24,23 @@ import AppKit
     } catch VaultError.invalid {}
     let index = try mock.index(token, sync: true)
     let entries = index.entries
-    precondition(!index.incomplete && index.organizations.count == 2 && index.folders.count == 2)
-    precondition(index.collections.count == 2 && entries[0].collectionIds.count == 2)
-    precondition(Set(index.folders.values) == ["Casa", "Casa/Servicios"])
+    precondition(!index.locations.incomplete && index.locations.organizations.count == 2 && index.locations.folders.count == 2)
+    precondition(index.locations.collections.count == 2 && entries[0].collectionIds.count == 2)
+    precondition(Set(index.locations.folders.values) == ["Casa", "Casa/Servicios"])
     for flag in ["legacy-folders", "bad-folder-id"] {
       let marker = folder.appendingPathComponent(flag)
       try Data().write(to: marker)
       let result = try mock.index(token, sync: false)
       try fm.removeItem(at: marker)
-      precondition(result.folders == index.folders && result.entries == entries)
-      precondition(result.incomplete == (flag == "bad-folder-id"))
+      precondition(result.locations.folders == index.locations.folders && result.entries == entries)
+      precondition(result.locations.incomplete == (flag == "bad-folder-id"))
     }
     print("Passed empty and null folder IDs and retained valid folders on malformed IDs.")
     let failure = folder.appendingPathComponent("no-folders")
     try Data().write(to: failure)
     let partial = try mock.index(token, sync: false)
     try fm.removeItem(at: failure)
-    precondition(partial.incomplete && partial.entries == entries && partial.folders.count == 1)
+    precondition(partial.locations.incomplete && partial.entries == entries && partial.locations.folders.count == 1)
     precondition(entries.count == 5 && entries[0].favorite && entries[1].title == "Código")
     let entry = entries[1]
     precondition(

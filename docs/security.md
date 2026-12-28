@@ -9,7 +9,7 @@ Cerrojo is experimental, ad hoc signed and has not been notarized by Apple or in
 Save the ZIP and its matching `.zip.sig` and `.zip.sha256` files in Downloads. From a trusted checkout of this repository, run the following with the downloaded filename. This checks the Ed25519 signature using the public key in `Info.plist`. The last command checks the SHA-256 checksum.
 
 ```sh
-archive="$HOME/Downloads/Cerrojo-1.5.1-arm64.zip"
+archive="$HOME/Downloads/Cerrojo-1.6.0-arm64.zip"
 swift Tools/verify.swift "$archive" "$archive.sig"
 (cd "$HOME/Downloads" && shasum -a 256 -c "$archive.sha256")
 ```
@@ -19,7 +19,8 @@ swift Tools/verify.swift "$archive" "$archive.sig"
 - The CLI profile lives in `~/Library/Application Support/Cerrojo/Bitwarden`, separate from your default CLI profile. It stays signed in until you sign out. Cerrojo starts no HTTP service.
 - When creating an item, Cerrojo sends the form contents to the selected CLI through an anonymous pipe. The CLI may return the decrypted item when confirming the save.
 - Unlock sends the master password through a pipe. Cerrojo does not write it to disk. The session key is passed as `BW_SESSION` to CLI commands that need it. A sufficiently privileged process could read memory or environment variables.
-- Listing Bitwarden items produces decrypted records. A short-lived process filters them to IDs, types, names, usernames, domains, favorite flags and references to organizations and folders. Cerrojo loads organization and folder names separately. Opening details requests one item by ID. Cerrojo discards the fields when you go back, hide or lock the panel. Login copy shortcuts request individual fields separately. Memory erasure of every temporary copy cannot be guaranteed.
+- Listing Bitwarden items produces decrypted records. A short-lived process filters them to IDs, types, names, usernames, domains, favorite flags and references to organizations and folders. Cerrojo loads organization and folder names separately. Opening details requests one item by ID. Cerrojo discards the fields when you go back, hide or lock the panel. During an index refresh, login copy shortcuts fetch the current item and check its restrictions. Once the list is current, shortcuts request individual fields separately. Memory erasure of every temporary copy cannot be guaranteed.
+- With persistent Touch ID, Cerrojo saves Bitwarden search metadata in `cerrojo-bitwarden-index.sealed` in the private profile. The index uses AES-GCM with a separate key bound to the account and Touch ID enrollment. It excludes passwords, notes, TOTP seeds and card details. Disabling or setting up Touch ID again or signing out removes the index.
 
 ## Touch ID
 

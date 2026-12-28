@@ -21,6 +21,10 @@ En **Configuración → Bitwarden** podés comprobar si hay una cuenta conectada
 
 ## Buscar y ver elementos
 
+El primer desbloqueo con Touch ID crea un índice cifrado de Bitwarden. Las próximas veces, Cerrojo muestra la última lista guardada mientras la actualiza en segundo plano. Si un elemento seleccionado desaparece, la selección se borra para evitar que copies otra contraseña.
+
+Al desbloquear, ya podés buscar, ver y copiar elementos mientras se cargan los nombres de las organizaciones y carpetas de Bitwarden. Durante ese tiempo podés ver nombres provisorios como `Carpeta 44444444`. El botón **+** se habilita cuando termina la consulta de destinos.
+
 Buscá por título o tipo de elemento, por ejemplo, `nota viaje`. Para los inicios de sesión también podés buscar por usuario o dominio. El menú **Todos los tipos** permite filtrar por categoría. El buscador excluye el contenido de las notas, los números de tarjeta, las contraseñas y los campos personalizados.
 
 Pulsá **Ver** o **⌘I** para abrir el detalle. Usá el ojo para mostrar u ocultar un dato y el botón de copia para copiar ese campo. **Esc** vuelve a los resultados y conserva la selección. Los adjuntos se muestran por nombre. Para abrir los archivos, usá la app del proveedor.

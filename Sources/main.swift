@@ -33,6 +33,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     set { defaults.set(newValue, forKey: "onePasswordEncryptedCache") }
   }
   private var cacheKey: SymmetricKey?
+  private var searchIndex: BitwardenIndex?
   private var opCache: OnePasswordCache?
   private var cacheReadFailed = false
   private var fillCacheAfterAuthentication = false
@@ -80,6 +81,8 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   private var hiding = false
   private(set) var checking = false
   private var index = VaultIndex()
+  private var locationRequest: CLIRequest?
+  var loadingLocations: Bool { locationRequest != nil }
   let vaultPicker = NSPopUpButton()
   let folderPicker = NSPopUpButton()
   let typePicker = NSPopUpButton()
@@ -353,6 +356,8 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     } else { hide() }
   }
   private func clearView() {
+    locationRequest?.cancel()
+    locationRequest = nil
     panel.makeFirstResponder(nil)
     closeOverlay()
     hideProviderButton()
@@ -424,6 +429,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     let hadSession = session != nil
     session = nil
     cacheKey = nil
+    searchIndex = nil
     opCache = nil
     cacheReadFailed = false
     sessionUntil = nil
@@ -457,6 +463,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     cancelUI()
     session = nil
     cacheKey = nil
+    searchIndex = nil
     opCache = nil
     cacheReadFailed = false
     clearOnePasswordLogin()
@@ -693,9 +700,9 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   }
 
   private func fetchAfterUnlock() {
-    let sync = requestBitwardenSync || syncOnUnlock
+    let mode: FetchMode = requestBitwardenSync ? .bitwarden : syncOnUnlock ? .automatic : .local
     requestBitwardenSync = false
-    fetch(sync ? .bitwarden : .local)
+    fetch(mode)
   }
 
   @objc func authenticate() {
@@ -734,6 +741,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
               self.message("No se pudo recuperar la sesión. Desbloqueá con tu contraseña.", error: true)
               return
             }
+            self.searchIndex = BitwardenIndex(directory: self.cli.directory, key: result.indexKey, account: account)
             self.cacheKey = result.cacheKey
             self.beginSession(result.token)
           }
@@ -745,7 +753,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     guard showingVault, !busy else { return }
     fetch(.all)
   }
-  private enum FetchMode { case local, bitwarden, all }
+  private enum FetchMode { case local, automatic, bitwarden, all }
 
   private func fetch(_ mode: FetchMode = .local) {
     guard let key = session, sessionValid else {
@@ -760,6 +768,8 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
       || ((opCache != nil || restoreKey != nil) && opLogin != nil && hasManualSession())
     fillCacheAfterAuthentication = false
     let snapshot = includesOnePassword && !syncAll ? opIndex : nil
+    let savedIndex = searchIndex
+    let canPreview = (mode == .local || mode == .automatic) && !populate && pendingProviderChange == nil
     let owner = account
     let previousType = category
     let previousVault = vault
@@ -772,9 +782,20 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     message(mode != .local ? "Sincronizando con Bitwarden…" : "Leyendo elementos…")
     worker.async { [weak self, cli] in
       let cache = restoreKey.flatMap { try? OnePasswordCache(directory: cli.directory, key: $0) }
-      // Keep the local index usable when a Bitwarden-only refresh fails.
-      let syncFailed = mode == .bitwarden && (try? cli.sync(key)) == nil
-      var result = try? cli.index(key, sync: syncAll)
+      let syncFailed: Bool
+      var result: VaultIndex?
+      var update: Data?
+      if canPreview, let entries = try? savedIndex?.read() {
+        result = VaultIndex(entries: entries, locations: .placeholders(for: entries),
+          refresh: mode == .automatic ? .sync : .local)
+        syncFailed = false
+      } else {
+        // Keep the local index usable when a Bitwarden-only refresh fails.
+        syncFailed = (mode == .bitwarden || mode == .automatic) && (try? cli.sync(key)) == nil
+        result = try? cli.index(key, sync: syncAll, deferLocations: !syncAll)
+        if let result { update = try? savedIndex?.seal(result.entries) }
+      }
+      let sealed = update
       // Ordinary unlocks restore local data without launching op.
       let restored: Bool
       if result != nil, let snapshot, let owner,
@@ -789,6 +810,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
         guard let self, self.serial == id else { return }
         self.busy = false
         guard let result = records, self.sessionValid else {
+          savedIndex?.commit(nil)
           if !syncAll && self.touch.saved { self.usePassword() } else { self.lock() }
           self.message(
             syncAll
@@ -796,6 +818,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
               : "No se pudo leer la bóveda. Volvé a conectarte.", error: true)
           return
         }
+        if result.refresh == nil { savedIndex?.commit(sealed) }
         if restoreKey != nil {
           self.opCache = cache
           self.cacheReadFailed = cache == nil
@@ -806,8 +829,9 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
         }
         var records = result
         if !syncAll, !restored, let cache = self.opCache { records.addOnePassword(cache.entries) }
-        let reportSync = mode == .bitwarden && !self.saveFailed && !self.cacheReadFailed
-          && !records.incomplete && !populate && self.pendingProviderChange == nil
+        let reportSync = (mode == .bitwarden || mode == .automatic) && result.refresh == nil
+          && !self.saveFailed && !self.cacheReadFailed && !records.locations.incomplete
+          && !populate && self.pendingProviderChange == nil
         self.loadProviders(records, vault: previousVault, folder: previousFolder,
           category: previousType, query: "", source: syncAll ? .sync : .unlock)
         if reportSync {
@@ -1009,7 +1033,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
         message("No se pudo configurar Touch ID. Revisá las opciones.", error: true)
       } else if let warning {
         message(warning, error: true)
-      } else if records.incomplete {
+      } else if records.locations.incomplete {
         message("Faltan nombres de bóvedas o carpetas. Probá sincronizar.", error: true)
       } else if source == .sync { message("Sincronización completa.") }
     }
@@ -1128,6 +1152,122 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     clearView()
     index = records
     search.stringValue = query
+    loadScopes(vault: vault, folder: folder)
+    addButton.isEnabled = !records.locations.pending
+    syncButton.isHidden = false
+    addButton.isHidden = false
+    loadCategories(category)
+    body.put(search, 18, 261, 295, 38)
+    body.put(typePicker, 320, 265, 154, 30)
+    body.put(vaultPicker, 16, 225, 224, 30)
+    body.put(folderPicker, 244, 225, 230, 30)
+    body.put(results, 18, 49, 454, 170)
+    body.put(empty, 20, 119, 450, 30)
+    actions = [
+      button("Usuario  ⌘↩", #selector(copyUser)), button("Contraseña  ↩", #selector(copyPassword)),
+      button("TOTP  ⌥↩", #selector(copyCode)), button("Ver  ⌘I", #selector(viewItem)),
+    ]
+    for action in actions {
+      action.controlSize = .large
+      body.addSubview(action)
+    }
+    filter()
+    panel.makeFirstResponder(search)
+    listMessage()
+    if let refresh = records.refresh { refreshIndex(refresh) }
+    else if records.locations.pending { loadLocationNames() }
+  }
+
+  private func loadCategories(_ category: String) {
+    typePicker.removeAllItems()
+    typePicker.addItem(withTitle: "Todos los tipos")
+    let categories = Set(index.entries.map(\.category)).sorted {
+      ItemKind.name(for: $0).localizedStandardCompare(ItemKind.name(for: $1)) == .orderedAscending
+    }
+    for code in categories {
+      let item = NSMenuItem(title: ItemKind.name(for: code), action: nil, keyEquivalent: "")
+      item.representedObject = code
+      typePicker.menu?.addItem(item)
+    }
+    typePicker.restoreChoice(category)
+  }
+
+  private func refreshIndex(_ mode: VaultIndex.Refresh) {
+    guard let key = session, let savedIndex = searchIndex else { return }
+    let request = CLIRequest()
+    locationRequest = request
+    let status = mode == .sync ? "Sincronizando con Bitwarden…" : "Actualizando lista de Bitwarden…"
+    message(status)
+    // Serialize sync with other profile writes. Local list reads can run alongside a copy.
+    let queue = mode == .sync ? worker : DispatchQueue.global(qos: .userInitiated)
+    queue.async { [weak self, cli] in
+      guard !request.isCancelled else { return }
+      let syncFailed = mode == .sync && (try? cli.sync(key)) == nil
+      let fresh = try? cli.index(key, sync: false, deferLocations: true, request: request)
+      let sealed = fresh.flatMap { try? savedIndex.seal($0.entries) }
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.locationRequest === request else { return }
+        self.locationRequest = nil
+        guard self.sessionValid else { self.lock(); return }
+        guard var fresh else {
+          savedIndex.commit(nil)
+          self.usePassword()
+          self.message("No se pudo leer la bóveda. Volvé a conectarte.", error: true)
+          return
+        }
+        let other = self.index.entries.filter { $0.onePasswordVault != nil }
+        if !other.isEmpty { fresh.addOnePassword(other) }
+        let changed = self.index.entries != fresh.entries
+        self.index = fresh
+        if changed {
+          savedIndex.commit(sealed)
+          let selected = self.selected
+          self.loadScopes(vault: self.vault, folder: self.folder)
+          self.loadCategories(self.category)
+          self.filter(keeping: selected)
+          if self.detail != nil && self.selected == nil { self.backToResults() }
+        }
+        if self.showingVault && !self.busy && self.banner.stringValue == status {
+          if mode == .sync {
+            self.message(syncFailed ? "Sin sincronizar. Datos locales." : "Bitwarden sincronizado.", error: syncFailed)
+          } else { self.listMessage() }
+        }
+        self.loadLocationNames()
+      }
+    }
+  }
+
+  private func loadLocationNames() {
+    guard let key = session else { return }
+    let request = CLIRequest()
+    locationRequest = request
+    let initial = index.locations
+    let previousMessage = banner.stringValue
+    // Keep the main Bitwarden queue free for copies and item details.
+    DispatchQueue.global(qos: .utility).async { [weak self, cli] in
+      let names = cli.resolveLocations(initial, key: key, request: request)
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.locationRequest === request else { return }
+        self.locationRequest = nil
+        guard self.sessionValid else { self.lock(); return }
+        self.index.locations = names
+        self.addButton.isEnabled = true
+        self.loadScopes(vault: self.vault, folder: self.folder)
+        if let detail = self.detail, let entry = self.selected {
+          detail.setSource(self.source(for: entry), type: entry.typeName)
+        }
+        // Updating labels must not reset the query, focus, scroll position or selection.
+        self.table.reloadData(forRowIndexes: IndexSet(integersIn: self.filtered.indices),
+          columnIndexes: IndexSet(integer: 0))
+        if names.incomplete, self.showingVault, !self.busy, self.banner.stringValue == previousMessage {
+          self.message("Faltan nombres de bóvedas o carpetas. Probá sincronizar.", error: true)
+        }
+      }
+    }
+  }
+
+  private func loadScopes(vault: VaultScope, folder: FolderScope) {
+    vaultPicker.removeAllItems()
     vaultPicker.addChoice("Todas las bóvedas", VaultScope.all, symbol: "square.stack")
     if !index.onePasswordVaults.isEmpty {
       vaultPicker.addChoice("Bitwarden", VaultScope.bitwarden, symbol: "shield")
@@ -1148,44 +1288,16 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     }
     vaultPicker.restoreChoice(vault)
     loadFolders(selected: self.vault == vault ? folder : .all)
-    syncButton.isHidden = false
-    addButton.isHidden = false
-    typePicker.addItem(withTitle: "Todos los tipos")
-    let categories = Set(records.entries.map(\.category)).sorted {
-      ItemKind.name(for: $0).localizedStandardCompare(ItemKind.name(for: $1)) == .orderedAscending
-    }
-    for code in categories {
-      let item = NSMenuItem(title: ItemKind.name(for: code), action: nil, keyEquivalent: "")
-      item.representedObject = code
-      typePicker.menu?.addItem(item)
-    }
-    typePicker.restoreChoice(category)
-    body.put(search, 18, 261, 295, 38)
-    body.put(typePicker, 320, 265, 154, 30)
-    body.put(vaultPicker, 16, 225, 224, 30)
-    body.put(folderPicker, 244, 225, 230, 30)
-    body.put(results, 18, 49, 454, 170)
-    body.put(empty, 20, 119, 450, 30)
-    actions = [
-      button("Usuario  ⌘↩", #selector(copyUser)), button("Contraseña  ↩", #selector(copyPassword)),
-      button("TOTP  ⌥↩", #selector(copyCode)), button("Ver  ⌘I", #selector(viewItem)),
-    ]
-    for action in actions {
-      action.controlSize = .large
-      body.addSubview(action)
-    }
-    filter()
-    panel.makeFirstResponder(search)
-    listMessage()
   }
+
   private var organizations: [(key: UUID, value: String)] {
-    index.organizations.sorted { $0.value.localizedStandardCompare($1.value) == .orderedAscending }
+    index.locations.organizations.sorted { $0.value.localizedStandardCompare($1.value) == .orderedAscending }
   }
 
   private func loadFolders(selected: FolderScope) {
     folderPicker.removeAllItems()
     folderPicker.addChoice("Todas las carpetas", FolderScope.all, symbol: "folder")
-    folderPicker.isEnabled = !vault.onlyOnePassword
+    folderPicker.isEnabled = vaultPicker.isEnabled && !vault.onlyOnePassword
     if vault.onlyOnePassword {
       folderPicker.restoreChoice(FolderScope.all)
       return
@@ -1194,11 +1306,11 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     for (id, name) in organizations
       where vault == .all || vault == .bitwarden || vault == .organization(id)
     {
-      if let shared = index.collections[id] {
+      if let shared = index.locations.collections[id] {
         folderPicker.addFolders(shared, heading: "Compartidas · " + name, organization: id)
       }
     }
-    folderPicker.addFolders(index.folders, heading: "Mis carpetas")
+    folderPicker.addFolders(index.locations.folders, heading: "Mis carpetas")
     folderPicker.restoreChoice(selected)
   }
 
@@ -1211,13 +1323,20 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   }
 
   func controlTextDidChange(_ n: Notification) { if showingVault { filter() } }
-  private func filter() {
+  private func filter(keeping previous: Entry? = nil) {
     let scope = vault, location = folder, query = search.stringValue
     let entries = index.entries.filter { scope.includes($0) && location.includes($0) }
     let type = category
     filtered = entries.filter { (type.isEmpty || $0.category == type) && (query.isEmpty || $0.matches(query)) }
     table.reloadData()
-    if !filtered.isEmpty {
+    if let previous {
+      // Never retarget Return to another credential if the chosen item disappeared.
+      if let row = filtered.firstIndex(where: { $0.id == previous.id && $0.category == previous.category
+        && $0.organizationId == previous.organizationId && $0.onePasswordVault == previous.onePasswordVault }) {
+        table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        table.scrollRowToVisible(row)
+      } else { table.deselectAll(nil) }
+    } else if !filtered.isEmpty {
       table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
       table.scrollRowToVisible(0)
     }
@@ -1226,7 +1345,11 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     empty.stringValue =
       index.entries.isEmpty ? "Sin elementos disponibles. Probá sincronizar."
       : entries.isEmpty ? "No hay elementos en esta selección." : "Sin coincidencias"
-    hint.stringValue = "\(filtered.count) de \(entries.count)"
+    let count = "\(filtered.count) de \(entries.count)"
+    if detail != nil {
+      listHint = count
+      empty.isHidden = true
+    } else { hint.stringValue = count }
   }
   private var selected: Entry? {
     filtered.indices.contains(table.selectedRow) ? filtered[table.selectedRow] : nil
@@ -1262,7 +1385,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     cell.put(icon, 6, 10, 22, 24)
     let title = label(entry.title, 14, .medium)
     var titleWidth: CGFloat = 386
-    let organization = entry.organizationId.flatMap { index.organizations[$0] }
+    let organization = entry.organizationId.flatMap { index.locations.organizations[$0] }
     let source: String?
     if let origin = entry.onePasswordVault {
       source = (opCache?.record(entry) == nil ? "1Password · " : "1P · Caché · ") + origin.name
@@ -1306,6 +1429,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   @objc func newItem() {
     guard showingVault, !busy else { return }
     guard sessionValid else { lock(); return }
+    guard !loadingLocations else { return }
     openOverlay("Nuevo elemento", height: 640)
     let editor = ItemForm(frame: body.bounds, index: index, vault: vault, folder: folder)
     form = editor
@@ -1405,6 +1529,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
               session: key, account: account, loadedAt: previous.loadedAt)
           }
         } else {
+          searchIndex?.commit(nil)
           index.entries.append(entry)
           index.entries.sort(by: Entry.precedes)
         }
@@ -1468,13 +1593,16 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     if selected?.isLogin == true { copyPassword() } else { viewItem() }
   }
 
+  private func source(for entry: Entry) -> String {
+    entry.onePasswordVault.map { "1Password · " + $0.name }
+      ?? "Bitwarden · " + (entry.organizationId.flatMap { index.locations.organizations[$0] } ?? "Mi bóveda")
+  }
+
   @objc func viewItem() {
     guard showingVault, !busy, let entry = selected, let key = session else { return }
     guard sessionValid else { lock(); return }
     openOverlay("Detalle", height: 555)
-    let source = entry.onePasswordVault.map { "1Password · " + $0.name }
-      ?? "Bitwarden · " + (entry.organizationId.flatMap { index.organizations[$0] } ?? "Mi bóveda")
-    let view = ItemDetail(frame: body.bounds, entry: entry, source: source)
+    let view = ItemDetail(frame: body.bounds, entry: entry, source: source(for: entry))
     detail = view
     body.addSubview(view)
     view.back.target = self
@@ -1545,7 +1673,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
       folderPicker.isEnabled = !vault.onlyOnePassword
       search.isEnabled = true
       table.isEnabled = true
-      actions.forEach { $0.isEnabled = true }
+      updateActions()
       panel.makeFirstResponder(search)
       guard let value else {
         message(
@@ -1571,11 +1699,13 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     } else {
       message("Consultando a Bitwarden…")
       let id = serial
+      let preview = index.refresh != nil
       worker.async { [self, cli] in
-        let value = try? cli.value(field, of: entry, key: key)
+        let value = try? cli.value(field, of: entry, key: key, validateItem: preview)
         DispatchQueue.main.async {
           guard self.serial == id else { return }
-          finish(value)
+          // A refresh may have removed the selected login during the CLI read.
+          finish(self.selected?.id == entry.id ? value : nil)
         }
       }
     }

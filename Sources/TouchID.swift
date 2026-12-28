@@ -6,9 +6,10 @@ import Security
 struct UnlockedSession {
   let token: String
   let cacheKey: SymmetricKey
+  let indexKey: SymmetricKey
 }
 
-// Both files live in the private CLI profile. Only ciphertext reaches disk.
+// Sealed files live in the private CLI profile. Only ciphertext reaches disk.
 func writeSealedFile(_ data: Data, to file: URL) throws {
   var url = file
   try data.write(to: url, options: .atomic)
@@ -48,11 +49,12 @@ struct SealedSession: Codable {
       info: Self.info(account), encapsulatedKey: encapsulated)
     var bytes = try recipient.open(ciphertext)
     defer { bytes.resetBytes(in: 0..<bytes.count) }
-    // Derive an independent key from the authenticated HPKE exchange. It is
-    // never passed to bw or op and is different on every new enrollment.
+    // Each local store gets its own key per enrollment. Neither key goes to the CLIs.
     let cacheKey = try recipient.exportSecret(
       context: Data("local.julian.cerrojo/1password/cache/v1".utf8), outputByteCount: 32)
-    return try UnlockedSession(token: Bitwarden.sessionKey(bytes), cacheKey: cacheKey)
+    let indexKey = try recipient.exportSecret(
+      context: Data("local.julian.cerrojo/bitwarden/index/v1".utf8), outputByteCount: 32)
+    return try UnlockedSession(token: Bitwarden.sessionKey(bytes), cacheKey: cacheKey, indexKey: indexKey)
   }
 }
 
@@ -74,6 +76,7 @@ class TouchID {
   func forget() throws {
     do { try FileManager.default.removeItem(at: file) }
     catch CocoaError.fileNoSuchFile {}
+    try BitwardenIndex.erase(in: file.deletingLastPathComponent())
     try OnePasswordCache.erase(in: file.deletingLastPathComponent())
   }
 
@@ -84,6 +87,7 @@ class TouchID {
     let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access)
     let sealed = try SealedSession(
       token, account: account, handle: key.dataRepresentation, publicKey: key.publicKey)
+    try BitwardenIndex.erase(in: file.deletingLastPathComponent())
     try OnePasswordCache.erase(in: file.deletingLastPathComponent())
     try writeSealedFile(JSONEncoder().encode(sealed), to: file)
   }

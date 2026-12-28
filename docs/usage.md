@@ -20,6 +20,10 @@ In **Configuración → Bitwarden**, you can check the local profile’s sign-in
 
 ## Search and view items
 
+The first Touch ID unlock creates an encrypted Bitwarden index. On subsequent opens, Cerrojo shows the last saved list while refreshing it in the background. If the selected item disappears, Cerrojo clears the selection to avoid copying a different password.
+
+After unlocking, you can search, view and copy items while Bitwarden organization and folder names load. You may briefly see labels such as `Carpeta 44444444`. The **+** button becomes available when the destination lookup finishes.
+
 Search by title or item type, for example `nota viaje`. For logins, you can also search by username or domain. Use **Todos los tipos** to filter by category. Search excludes note contents, card numbers, passwords and custom fields.
 
 Click **Ver** or press **⌘I** to see details. Use the eye to show or hide a value and the copy button to copy a single field. **Esc** returns to the same selection. Attachments are listed by name. Open the provider’s app to access the files.

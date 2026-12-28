@@ -57,11 +57,11 @@ final class ItemForm: NSView {
     func sorted(_ names: [UUID: String]) -> [(key: UUID, value: String)] {
       names.sorted { $0.value.localizedStandardCompare($1.value) == .orderedAscending }
     }
-    for (id, name) in sorted(index.folders) {
+    for (id, name) in sorted(index.locations.folders) {
       locations.append(("Mi bóveda · " + name, .personal(id), "folder"))
     }
-    for (org, name) in sorted(index.organizations) {
-      let shared = index.collections[org] ?? [:]
+    for (org, name) in sorted(index.locations.organizations) {
+      let shared = index.locations.collections[org] ?? [:]
       for (id, path) in sorted(shared) {
         locations.append((name + " · " + path, .collection(org, id), "person.2"))
       }

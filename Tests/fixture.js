@@ -71,6 +71,10 @@ else if (args[0] === 'unlock') {
     const nested = '66666666-6666-4666-8666-666666666666';
     const other = '77777777-7777-4777-8777-777777777777';
     if (args[1] === 'organizations') {
+      // Let the panel test release this read independently of item reads.
+      const wait = new Int32Array(new SharedArrayBuffer(4));
+      const deadline = Date.now() + 15000;
+      while (fs.existsSync('hold-locations') && Date.now() < deadline) Atomics.wait(wait, 0, 0, 20);
       return out(JSON.stringify([{id:south,name:'Sur'},{id:north,name:'Norte'}]));
     }
     if (args[1] === 'folders') {
@@ -85,9 +89,15 @@ else if (args[0] === 'unlock') {
         {id:nested,organizationId:north,name:'Equipo/Apps'},{id:other,organizationId:south,name:'Equipo'}]));
     }
     assert.equal(args[1],'items');
+    const wait = new Int32Array(new SharedArrayBuffer(4));
+    const deadline = Date.now() + 15000;
+    while (fs.existsSync('hold-items') && Date.now() < deadline) Atomics.wait(wait, 0, 0, 20);
+    if (fs.existsSync('fail-items')) process.exit(1);
     const login = {username:'demo',password:'fake',totp:'unused',uris:[{uri:'https://ejemplo.invalid/path?skip=1'}]};
     const row = {id,name:'Código',type:1,reprompt:0,login};
-    out(JSON.stringify([{...row,folderId:child,organizationId:null,collectionIds:null},
+    const extra = fs.existsSync('extra-login') ?
+      [{...row,id:'ab259eef-5b3e-47fd-aaf4-90d4dd1318df',name:'A Código'}] : [];
+    out(JSON.stringify([...extra,{...row,reprompt:fs.existsSync('reprompt') ? 1 : 0,folderId:child,organizationId:null,collectionIds:null},
       {...row,id:'bc259eef-5b3e-47fd-aaf4-90d4dd1318df',name:'Trabajo',favorite:true,
         organizationId:north,collectionIds:[shared,nested]},
       {...row,id:'ec259eef-5b3e-47fd-aaf4-90d4dd1318df',name:'Portal',
@@ -98,7 +108,7 @@ else if (args[0] === 'unlock') {
     assert.equal(args[0],'get');
     if (args[1] === 'item') {
       assert.equal(args.length,3);
-      const record = [note,card,{id,type:1,reprompt:0,login:{username:'demo',password:'fake',totp:'unused'}}]
+      const record = [note,card,{id,type:1,reprompt:fs.existsSync('reprompt') ? 1 : 0,login:{username:'demo',password:'fake',totp:'unused'}}]
         .find(x=>x.id===args[2]);
       assert(record);
       return out(JSON.stringify(record));

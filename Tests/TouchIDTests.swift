@@ -13,8 +13,9 @@ final class SimulatedTouch: TouchID {
   var reads = 0
   override var available: Bool { true }
   override var saved: Bool { sealed != nil }
-  override func forget() { sealed = nil }
+  override func forget() { sealed = nil; try? super.forget() }
   override func save(_ token: String, account: UUID) throws {
+    try super.forget()
     sealed = try SealedSession(token, account: account, handle: Data(), publicKey: key.publicKey)
   }
   override func confirm(_ context: LAContext, reply: @escaping (Bool) -> Void) {
@@ -54,6 +55,30 @@ func sealTests(_ cli: Bitwarden, _ token: String) throws {
   let again = try decoded.open(with: key, account: account)
   let replacement = try SealedSession(token, account: account, handle: Data(), publicKey: key.publicKey)
     .open(with: key, account: account)
+  let bwEntries = try cli.index(token, sync: false, deferLocations: true).entries
+  let search = BitwardenIndex(directory: cli.directory, key: opened.indexKey, account: account)
+  let encrypted = try search.seal(bwEntries)
+  search.commit(encrypted)
+  let fileURL = BitwardenIndex.location(cli.directory)
+  precondition((try? Data(contentsOf: fileURL)) == encrypted)
+  precondition((try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.posixPermissions] as? Int) == 0o600)
+  for text in ["Código", "demo", "ejemplo.invalid", "fake", "Viaje", token] {
+    precondition(encrypted.range(of: Data(text.utf8)) == nil)
+  }
+  let reopened = BitwardenIndex(directory: cli.directory, key: again.indexKey, account: account)
+  precondition((try? reopened.read()) == bwEntries)
+  precondition((try? search.seal([entry])) == nil)
+  for wrong in [replacement.indexKey, opened.cacheKey] {
+    precondition((try? BitwardenIndex(directory: cli.directory, key: wrong, account: account).read()) == nil)
+  }
+  precondition((try? BitwardenIndex(directory: cli.directory, key: opened.indexKey, account: UUID()).read()) == nil)
+  var altered = encrypted
+  altered[altered.count - 1] ^= 1
+  try altered.write(to: fileURL)
+  precondition((try? search.read()) == nil)
+  try TouchID(directory: cli.directory).forget()
+  precondition(!FileManager.default.fileExists(atPath: fileURL.path))
+  print("Passed Bitwarden index isolation, encryption, rotation, tamper rejection and removal.")
   var cache = try OnePasswordCache(directory: cli.directory, key: opened.cacheKey)
   let fields = [DetailField(label: "Nota", value: "local-only", concealed: true)]
   try cache.store(fields, for: entry)

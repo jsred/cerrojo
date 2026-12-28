@@ -107,12 +107,39 @@ enum FolderScope: Equatable {
   }
 }
 
-struct VaultIndex {
-  var entries = [Entry]()
+struct VaultLocations {
   var organizations = [UUID: String]()
   var folders = [UUID: String]()
   var collections = [UUID: [UUID: String]]()
+  var pending = false
   var incomplete = false
+
+  static func placeholders(for entries: [Entry]) -> VaultLocations {
+    var names = VaultLocations(pending: true)
+
+    // Give every location a stable, distinct label even before its name arrives.
+    for entry in entries {
+      if let id = entry.folderId, names.folders[id] == nil {
+        names.folders[id] = "Carpeta " + id.uuidString.prefix(8)
+      }
+      if let org = entry.organizationId {
+        if names.organizations[org] == nil {
+          names.organizations[org] = "Organización " + org.uuidString.prefix(8)
+        }
+        for id in entry.collectionIds where names.collections[org]?[id] == nil {
+          names.collections[org, default: [:]][id] = "Compartida " + id.uuidString.prefix(8)
+        }
+      }
+    }
+    return names
+  }
+}
+
+struct VaultIndex {
+  var entries = [Entry]()
+  var locations = VaultLocations()
+  enum Refresh { case local, sync }
+  var refresh: Refresh?
   var onePasswordVaults = [String: String]()
 
   mutating func addOnePassword(_ items: [Entry]) {
@@ -237,58 +264,53 @@ final class Bitwarden {
     _ = try run(["sync"], session: key)
   }
 
-  func index(_ key: String, sync: Bool) throws -> VaultIndex {
+  func index(_ key: String, sync: Bool, deferLocations: Bool = false,
+    request: CLIRequest = CLIRequest()) throws -> VaultIndex {
     if sync { try self.sync(key) }
-    var raw = try run(["list", "items"], session: key)
+    var raw = try run(["list", "items"], session: key, request: request)
     defer { raw.resetBytes(in: 0..<raw.count) }
-    var index = VaultIndex(entries: try JSONDecoder().decode([Entry].self, from: raw))
+    let entries = try JSONDecoder().decode([Entry].self, from: raw)
+    var names = VaultLocations.placeholders(for: entries)
+    if !deferLocations { names = resolveLocations(names, key: key, request: request) }
+    return VaultIndex(entries: entries, locations: names)
+  }
 
+  func resolveLocations(_ initial: VaultLocations, key: String, request: CLIRequest) -> VaultLocations {
+    var names = initial
     // Keep search usable even if the CLI can't resolve a list of names.
     func locations(_ kind: String) -> [(UUID, Location)] {
       do {
-        let data = try run(["list", kind], session: key)
+        let data = try run(["list", kind], session: key, request: request)
         let rows = try JSONDecoder().decode([Location].self, from: data)
         return rows.compactMap { row in
           // bw's synthetic "no folder" entry uses null or "" depending on the CLI version.
           if kind == "folders", (row.id ?? "").isEmpty { return nil }
           guard let id = row.id.flatMap(UUID.init(uuidString:)) else {
-            index.incomplete = true
+            names.incomplete = true
             return nil
           }
           return (id, row)
         }
       } catch {
-        index.incomplete = true
+        names.incomplete = true
         return []
       }
     }
     for (id, org) in locations("organizations") {
-      index.organizations[id] = org.name
+      names.organizations[id] = org.name
     }
     for (id, folder) in locations("folders") {
-      index.folders[id] = folder.name
+      names.folders[id] = folder.name
     }
-    if !index.organizations.isEmpty || index.entries.contains(where: { $0.organizationId != nil }) {
+    if !names.organizations.isEmpty {
       for (id, collection) in locations("collections") {
         if let org = collection.organizationId {
-          index.collections[org, default: [:]][id] = collection.name
+          names.collections[org, default: [:]][id] = collection.name
         }
       }
     }
-    for entry in index.entries {
-      if let id = entry.folderId, index.folders[id] == nil {
-        index.folders[id] = "Carpeta " + id.uuidString.prefix(8)
-      }
-      if let org = entry.organizationId {
-        if index.organizations[org] == nil {
-          index.organizations[org] = "Organización " + org.uuidString.prefix(8)
-        }
-        for id in entry.collectionIds where index.collections[org]?[id] == nil {
-          index.collections[org, default: [:]][id] = "Compartida " + id.uuidString.prefix(8)
-        }
-      }
-    }
-    return index
+    names.pending = false
+    return names
   }
 
   func details(of entry: Entry, key: String, request: CLIRequest) throws -> [DetailField] {
@@ -298,8 +320,17 @@ final class Bitwarden {
     return try DetailField.bitwarden(raw, entry: entry)
   }
 
-  func value(_ field: Field, of entry: Entry, key: String) throws -> String {
+  func value(_ field: Field, of entry: Entry, key: String, validateItem: Bool = false) throws -> String {
     guard entry.isLogin, entry.onePasswordVault == nil, let id = UUID(uuidString: entry.id) else { throw VaultError.invalid }
+    if validateItem {
+      // A previous search result cannot authorize a field read. Check the current
+      // item (including reprompt, organization and archive state) before copying.
+      let fields = try details(of: entry, key: key, request: CLIRequest())
+      if field != .totp {
+        guard let value = fields.first(where: { $0.loginField == field })?.value else { throw VaultError.noValue }
+        return value
+      }
+    }
     var raw = try run(["get", field.rawValue, id.uuidString.lowercased()], session: key)
     defer { raw.resetBytes(in: 0..<raw.count) }
     // bw writes the exact value to a non-TTY, including any intentional whitespace.

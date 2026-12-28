@@ -9,7 +9,7 @@ Cerrojo es experimental. Tiene firma ad hoc y no cuenta con notarización de App
 Guardá el ZIP y los archivos correspondientes `.zip.sig` y `.zip.sha256` en Descargas. Desde una copia de confianza de este repositorio, ejecutá estos comandos con el nombre del ZIP que descargaste. Se comprueba la firma Ed25519 con la clave pública de `Info.plist`. El último comando comprueba la suma SHA-256.
 
 ```sh
-archive="$HOME/Downloads/Cerrojo-1.5.1-arm64.zip"
+archive="$HOME/Downloads/Cerrojo-1.6.0-arm64.zip"
 swift Tools/verify.swift "$archive" "$archive.sig"
 (cd "$HOME/Downloads" && shasum -a 256 -c "$archive.sha256")
 ```
@@ -19,7 +19,8 @@ swift Tools/verify.swift "$archive" "$archive.sig"
 - La CLI se ejecuta bajo demanda desde `/opt/homebrew/bin/bw`. No se inicia un servicio HTTP. El perfil de Bitwarden reside en `~/Library/Application Support/Cerrojo/Bitwarden` y permanece conectado entre usos hasta cerrar sesión.
 - Al crear un elemento, Cerrojo envía el contenido del formulario a la CLI elegida por una tubería anónima. La CLI puede devolver el elemento descifrado al confirmar el guardado.
 - La contraseña de desbloqueo viaja a la CLI por una tubería anónima. Cerrojo no guarda la contraseña maestra en disco. La clave de sesión se pasa a la CLI mediante `BW_SESSION` solo en los procesos que la necesitan. Un proceso con privilegios suficientes para inspeccionar memoria o el entorno de otro proceso podría leer esos secretos.
-- La CLI de Bitwarden entrega registros descifrados al listar elementos. Un proceso corto filtra esa salida antes de devolver identificadores, tipos, nombres, usuarios, dominios, estado de favorito y referencias a organizaciones y carpetas al panel. Cerrojo consulta los nombres de las organizaciones y carpetas por separado. Al abrir un detalle, Cerrojo pide el elemento por identificador y descarta sus campos cuando volvés a la lista, ocultás el panel o lo bloqueás. Los atajos de copia de los inicios de sesión consultan el campo elegido por separado. No hay garantía de borrado físico de todas las copias transitorias en memoria.
+- La CLI de Bitwarden entrega registros descifrados al listar elementos. Un proceso corto filtra esa salida antes de devolver identificadores, tipos, nombres, usuarios, dominios, estado de favorito y referencias a organizaciones y carpetas al panel. Cerrojo consulta los nombres de las organizaciones y carpetas por separado. Al abrir un detalle, Cerrojo pide el elemento por identificador y descarta sus campos cuando volvés a la lista, ocultás el panel o lo bloqueás. Durante la actualización del índice, los atajos de copia consultan el elemento actual y comprueban sus restricciones. Una vez actualizada la lista, consultan el campo elegido por separado. No hay garantía de borrado físico de todas las copias transitorias en memoria.
+- Con Touch ID persistente, Cerrojo guarda los datos de búsqueda de Bitwarden en `cerrojo-bitwarden-index.sealed` dentro del perfil privado. El índice usa AES-GCM con una clave independiente vinculada a la cuenta y a la activación de Touch ID. Excluye contraseñas, notas, semillas TOTP y datos de tarjetas. Al desactivar Touch ID, volver a configurarlo o cerrar sesión, Cerrojo elimina el índice.
 
 ## Touch ID
 

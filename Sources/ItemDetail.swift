@@ -4,6 +4,7 @@ final class ItemDetail: NSView {
   let back = NSButton(title: "Volver", target: nil, action: nil)
   let scroll = NSScrollView()
   private let document = FlippedView()
+  private let subtitle = label("", 12, .regular, .secondaryLabelColor)
   private let state = label("Consultando el elemento…", 14, .medium, .secondaryLabelColor)
   private(set) var fields = [DetailField]()
   private var revealed = Set<Int>()
@@ -19,8 +20,7 @@ final class ItemDetail: NSView {
     let title = label(entry.title, 17, .semibold)
     title.toolTip = entry.title
     put(title, 125, top - 34, 343, 24)
-    let subtitle = label(entry.typeName + " · " + source, 12, .regular, .secondaryLabelColor)
-    subtitle.toolTip = subtitle.stringValue
+    setSource(source, type: entry.typeName)
     put(subtitle, 125, top - 54, 343, 18)
     let line = NSBox()
     line.boxType = .separator
@@ -35,6 +35,11 @@ final class ItemDetail: NSView {
   }
 
   required init?(coder: NSCoder) { fatalError() }
+
+  func setSource(_ source: String, type: String) {
+    subtitle.stringValue = type + " · " + source
+    subtitle.toolTip = subtitle.stringValue
+  }
 
   func show(_ result: [DetailField]?) {
     fields = result ?? []
