@@ -11,6 +11,10 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   var openRepository: (URL) -> Void = { _ = NSWorkspace.shared.open($0) }
   private let shortcut = Shortcut()
   let panel = VaultPanel()
+  private(set) var pinned: LoginPanel?
+  private var panelVisible: Bool { panel.isVisible || pinned != nil }
+  private(set) var pinButton = NSButton()
+  private(set) var linkButton = NSButton()
   private let cli: Bitwarden
   private let op: OnePassword
   private let defaults: UserDefaults
@@ -46,7 +50,6 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   private(set) var opButton = NSButton()
   private let clipboard: Clipboard
   private let touch: TouchID
-  private var account: UUID?
   private var manual = false
   private var saveFailed = false
   let remember = NSButton(checkboxWithTitle: "Usar Touch ID en esta Mac", target: nil, action: nil)
@@ -76,8 +79,16 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   private(set) var expiry: Timer?
   private var auth: LAContext?
   private var serial = 0
-  private var connected = false
-  private(set) var busy = false
+  private var bitwardenStatus: Bitwarden.Status?
+  private var connected: Bool { bitwardenStatus != nil }
+  private var account: UUID? { bitwardenStatus?.userId }
+  private(set) var busy = false {
+    didSet {
+      pinButton.isEnabled = !busy
+      linkButton.isEnabled = !busy
+      pinned?.setBusy(busy)
+    }
+  }
   private var hiding = false
   private(set) var checking = false
   private var index = VaultIndex()
@@ -123,7 +134,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     }
     updater.canRestart = { [weak self] in
       guard let self else { return false }
-      return self.isLocked && !self.panel.isVisible && !self.settings.isVisible
+      return self.isLocked && !self.panelVisible && !self.settings.isVisible
         && !self.busy && !self.checking && self.form == nil && self.auth == nil
         && !self.clipboard.hasPendingCopy && NSApp.modalWindow == nil
     }
@@ -160,7 +171,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
   {
-    if !panel.isVisible { toggle() }
+    if !panelVisible { toggle() }
     return true
   }
 
@@ -185,14 +196,23 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     mark.contentTintColor = accent
     mark.imageScaling = .scaleProportionallyUpOrDown
     root.put(mark, 20, 376, 28, 32)
-    root.put(label("Cerrojo", 18, .bold), 56, 379, 130, 25)
-    root.put(hint, 155, 381, 145, 19)
+    root.put(label("Cerrojo", 18, .bold), 56, 379, 80, 25)
+    root.put(hint, 138, 381, 158, 19)
+    pinButton = button("Fijar", #selector(pinLogin))
+    pinButton.image = NSImage(systemSymbolName: "pin", accessibilityDescription: nil)
+    pinButton.imagePosition = .imageLeading
+    pinButton.toolTip = "Fijar acceso en una mini ventana (⌘P)"
+    pinButton.isHidden = true
+    root.put(pinButton, 218, 377, 73, 30)
+    linkButton = button("Copiar enlace privado al elemento (⌘K)", #selector(copyLink), "link")
+    linkButton.isHidden = true
+    root.put(linkButton, 294, 377, 30, 30)
     addButton = button("Nuevo elemento (⌘N)", #selector(newItem), "plus.circle")
-    root.put(addButton, 308, 377, 30, 30)
+    root.put(addButton, 329, 377, 30, 30)
     syncButton = button("Sincronizar", #selector(sync), "arrow.triangle.2.circlepath")
     lockButton = button("Bloquear", #selector(lock), "lock.fill")
-    root.put(syncButton, 349, 377, 30, 30)
-    root.put(lockButton, 389, 377, 30, 30)
+    root.put(syncButton, 364, 377, 30, 30)
+    root.put(lockButton, 399, 377, 30, 30)
     root.put(button("Más opciones", #selector(options(_:)), "ellipsis.circle"), 434, 377, 32, 30)
     let line = NSBox()
     line.boxType = .separator
@@ -260,6 +280,12 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
       case ",":
         showSettings()
         return true
+      case "k":
+        copyLink()
+        return true
+      case "p":
+        pinLogin()
+        return true
       case "i":
         viewItem()
         return true
@@ -315,7 +341,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   }
   @objc func toggle() {
     guard NSApp.modalWindow == nil, !updater.restarting else { return }
-    if panel.isVisible {
+    if panelVisible {
       hide()
       return
     }
@@ -348,18 +374,47 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     }
   }
   func windowDidResignKey(_ notification: Notification) {
-    guard panel.isVisible, auth == nil else { return }
+    guard pinned == nil, panel.isVisible, auth == nil else { return }
     // The 1Password authorization dialog can take focus. Conceal the panel until it returns.
     if opRequest != nil && !usesManualLogin {
       body.isHidden = true
       hint.isHidden = true
     } else { hide() }
   }
+  @objc func pinLogin() {
+    guard showingVault || detail != nil, !busy, let entry = selected, entry.isLogin else { return }
+    guard sessionValid else { lock(); return }
+    if detail != nil { backToResults() }
+    let mini = LoginPanel(entry: entry, controller: self)
+    mini.setFrameTopLeftPoint(NSPoint(x: panel.frame.maxX - mini.frame.width, y: panel.frame.maxY))
+    pinned = mini
+    panel.orderOut(nil)
+    mini.orderFront(nil)
+  }
+
+  @objc func unpinLogin() {
+    guard pinned != nil, !busy else { return }
+    guard sessionValid else { lock(); return }
+    dismissLogin()
+    NSApp.activate(ignoringOtherApps: true)
+    panel.makeKeyAndOrderFront(nil)
+    panel.makeFirstResponder(search)
+    listMessage()
+  }
+
+  private func dismissLogin() {
+    pinned?.orderOut(nil)
+    pinned = nil
+  }
+
   private func clearView() {
+    dismissLogin()
     locationRequest?.cancel()
     locationRequest = nil
     panel.makeFirstResponder(nil)
     closeOverlay()
+    linkButton.isHidden = true
+    pinButton.isHidden = true
     hideProviderButton()
     addButton.isHidden = true
     password.isEnabled = true
@@ -381,6 +436,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     for view in body.subviews { view.removeFromSuperview() }
     syncButton.isHidden = true
     lockButton.isHidden = session == nil
+    hint.frame.size.width = 158
     hint.stringValue = hotkeyReady ? "⌃⌥B" : "Atajo no disponible"
     message("")
   }
@@ -402,7 +458,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     hint.isHidden = false
     clearView()
   }
-  func hide() {
+  @objc func hide() {
     let pending = busy
     guard !hiding else { return }
     hiding = true
@@ -470,6 +526,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   }
   @objc private func quit() { NSApp.terminate(nil) }
   private func message(_ text: String, error: Bool = false) {
+    let banner = pinned?.status ?? self.banner
     banner.stringValue = text
     banner.toolTip = text
     banner.textColor = error ? .systemOrange : .secondaryLabelColor
@@ -610,7 +667,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     cancelUI()
     checking = true
     manual = false
-    account = nil
+    bitwardenStatus = nil
     let id = serial
     gate()
     worker.async { [weak self, cli] in
@@ -618,8 +675,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
       DispatchQueue.main.async { [weak self] in
         guard let self, self.serial == id else { return }
         self.checking = false
-        self.connected = status.map { $0.status != "unauthenticated" } ?? false
-        self.account = self.connected ? status?.userId : nil
+        self.bitwardenStatus = status?.status == "unauthenticated" ? nil : status
         if self.account == nil {
           self.clearOnePasswordLogin()
           self.pendingProviderChange = nil
@@ -1225,6 +1281,11 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
           self.loadScopes(vault: self.vault, folder: self.folder)
           self.loadCategories(self.category)
           self.filter(keeping: selected)
+          // A refresh must never redirect a pinned copy to a different login.
+          if let pinned = self.pinned, pinned.entry != self.selected {
+            self.hide()
+            return
+          }
           if self.detail != nil && self.selected == nil { self.backToResults() }
         }
         if self.showingVault && !self.busy && self.banner.stringValue == status {
@@ -1360,6 +1421,9 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   private func updateActions() {
     guard actions.count == 4, form == nil, detail == nil else { return }
     let login = selected?.isLogin == true
+    linkButton.isHidden = selected == nil
+    pinButton.isHidden = !login
+    hint.frame.size.width = login ? 76 : 152
     let widths: [CGFloat] = [114, 142, 99, 89]
     var x: CGFloat = 14
     for (i, button) in actions.enumerated() {
@@ -1430,6 +1494,8 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     guard showingVault, !busy else { return }
     guard sessionValid else { lock(); return }
     guard !loadingLocations else { return }
+    linkButton.isHidden = true
+    pinButton.isHidden = true
     openOverlay("Nuevo elemento", height: 640)
     let editor = ItemForm(frame: body.bounds, index: index, vault: vault, folder: folder)
     form = editor
@@ -1608,7 +1674,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     view.back.target = self
     view.back.action = #selector(backToResults)
     view.copyValue = { [weak self] value in
-      guard let self else { return }
+      guard let self, !self.busy else { return }
       guard self.sessionValid else { self.lock(); return }
       self.copy(value, success: "Dato copiado")
     }
@@ -1648,33 +1714,61 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   @objc func copyUser() { copyField(.username) }
   @objc func copyPassword() { copyField(.password) }
   @objc func copyCode() { copyField(.totp) }
+  private var copyTarget: Entry? { pinned?.entry ?? (showingVault ? selected : nil) }
+
+  private var linkTarget: Entry? { detail == nil ? copyTarget : selected }
+
+  @objc func copyLink() {
+    guard !busy, let entry = linkTarget else { return }
+    guard sessionValid else { lock(); return }
+    // A failed or pending link request must not leave a password ready to paste into chat.
+    clipboard.clear()
+    if entry.onePasswordVault == nil {
+      guard let link = bitwardenStatus?.itemLink(for: entry) else {
+        message("No se reconoció el servidor de Bitwarden.", error: true)
+        return
+      }
+      copy(link, success: entry.organizationId == nil ? "Enlace personal copiado" : "Enlace privado copiado")
+      return
+    }
+    setCopying(true)
+    message("Obteniendo enlace de 1Password…")
+    withOnePassword({ try $0.itemLink(for: entry, request: $1) }) { [weak self] result in
+      guard let self else { return }
+      self.setCopying(false)
+      guard self.linkTarget == entry, case .success(let link) = result else {
+        self.message("No se pudo copiar el enlace de 1Password.", error: true)
+        return
+      }
+      self.copy(link, success: "Enlace privado copiado")
+    }
+  }
+
+  private func setCopying(_ copying: Bool) {
+    busy = copying
+    guard showingVault else { return }
+    opButton.isEnabled = !copying
+    typePicker.isEnabled = !copying
+    vaultPicker.isEnabled = !copying
+    folderPicker.isEnabled = !copying && !vault.onlyOnePassword
+    search.isEnabled = !copying
+    table.isEnabled = !copying
+    updateActions()
+    if !copying { panel.makeFirstResponder(search) }
+  }
+
   private func copyField(_ field: Field) {
-    guard showingVault, !busy, let entry = selected, entry.isLogin, let key = session
+    guard !busy, let entry = copyTarget, entry.isLogin, let key = session
     else { return }
     guard sessionValid else {
       lock()
       return
     }
-    busy = true
-    actions.forEach { $0.isEnabled = false }
-    opButton.isEnabled = false
-    typePicker.isEnabled = false
-    vaultPicker.isEnabled = false
-    folderPicker.isEnabled = false
-    search.isEnabled = false
-    table.isEnabled = false
+    setCopying(true)
     let cached = field != .totp && opCache?.record(entry) != nil
     func finish(_ value: String?) {
-      guard showingVault, sessionValid else { lock(); return }
-      busy = false
-      opButton.isEnabled = true
-      typePicker.isEnabled = true
-      vaultPicker.isEnabled = true
-      folderPicker.isEnabled = !vault.onlyOnePassword
-      search.isEnabled = true
-      table.isEnabled = true
-      updateActions()
-      panel.makeFirstResponder(search)
+      guard showingVault || pinned != nil, sessionValid else { lock(); return }
+      setCopying(false)
       guard let value else {
         message(
           field == .totp
@@ -1705,14 +1799,14 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
         DispatchQueue.main.async {
           guard self.serial == id else { return }
           // A refresh may have removed the selected login during the CLI read.
-          finish(self.selected?.id == entry.id ? value : nil)
+          finish(self.copyTarget?.id == entry.id ? value : nil)
         }
       }
     }
   }
   private func copy(_ value: String, success: String) {
     if clipboard.copy(value) {
-      message(success + " · Se borra en 30 s.")
+      message(success + " · 30 s en el portapapeles")
     } else {
       message("No se pudo copiar.", error: true)
     }
@@ -1721,7 +1815,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
 
   @objc private func showSettings() {
     guard canConfigure else { return }
-    if panel.isVisible { hide() }
+    if panelVisible { hide() }
     settings.onChange = { [weak self] duration in
       guard let self, duration != UnlockDuration.read(self.defaults) else { return }
       self.lock()
@@ -1756,7 +1850,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   }
 
   private func applySetting(_ command: SettingsWindow.Command) {
-    guard settings.isVisible, !panel.isVisible, canConfigure else { return }
+    guard settings.isVisible, !panelVisible, canConfigure else { return }
     defer { if settings.isVisible { refreshSettings() } }
     let removal = "Se borrarán las copias locales de 1Password. Los originales seguirán en tus bóvedas."
     switch command {
@@ -1843,9 +1937,9 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
 
   @objc private func generate() {
     guard !busy, !checking else { return }
-    if !panel.isVisible && canResume {
+    if !panelVisible && canResume {
       toggle()
-    } else if !panel.isVisible {
+    } else if !panelVisible {
       if settings.isVisible { settings.close() }
       NSApp.activate(ignoringOtherApps: true)
       panel.center()
@@ -1862,7 +1956,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
       r.target = self
       r.isEnabled = enabled
     }
-    if !panel.isVisible { row("Abrir Cerrojo", #selector(toggle)) }
+    if !panelVisible { row("Abrir Cerrojo", #selector(toggle)) }
     row("Generar y copiar contraseña", #selector(generate), "g", enabled: !busy && !checking)
     row("Bloquear ahora", #selector(lock), "l", enabled: session != nil)
     menu.addItem(.separator())
@@ -1917,8 +2011,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
       let ok = (try? cli.logout()) != nil
       DispatchQueue.main.async { [weak self] in
         if ok {
-          self?.connected = false
-          self?.account = nil
+          self?.bitwardenStatus = nil
           if !removed {
             let warning = NSAlert()
             warning.messageText = "Sesión cerrada. No se pudo borrar el archivo de sesión cifrado."

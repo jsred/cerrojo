@@ -28,6 +28,14 @@ Search by title or item type, for example `nota viaje`. For logins, you can also
 
 Click **Ver** or press **⌘I** to see details. Use the eye to show or hide a value and the copy button to copy a single field. **Esc** returns to the same selection. Attachments are listed by name. Open the provider’s app to access the files.
 
+To copy a username and password separately, select a login and click **Fijar** or press **⌘P**. The floating window stays visible when you switch apps. Click **Usuario**, paste it into the form, then repeat with **Contraseña** or **TOTP**. The password and code stay hidden.
+
+Drag the window to move it. Click the crossed-out pin to return to the results, **×** or **⌃⌥B** to close the window, or the lock to lock Cerrojo. Pinning a login keeps the original lock deadline.
+
+To share an item, click the link icon in the results, details or floating window. In results and details, you can also press **⌘K**. Wait for confirmation before pasting. The link opens the original item in [Bitwarden](https://bitwarden.com/help/link-to-an-item/) or [1Password](https://support.1password.com/item-links/). Only people who already have access to that item can open it. Only you can open links to items in your personal Bitwarden vault.
+
+Cerrojo clears its clipboard copy after 30 seconds. It asks the 1Password CLI for the link even when the local cache is enabled.
+
 Use **Todas las bóvedas** to switch to **Mi bóveda** (personal items) or an organization. Choose a personal or shared folder under **Todas las carpetas**. Nested folders show their full path, such as `Equipo/Apps`. Each folder shows only its direct items.
 
 Switching vaults keeps your search and resets the folder. Sync keeps your selection if it still exists. Hiding or locking the panel clears the selection.
@@ -47,6 +55,8 @@ Both providers support logins, secure notes, cards and identities. For cards, se
 | Show or hide Cerrojo from any app | ⌃⌥B |
 | Create and save an item | ⌘N then ⌘↩ |
 | Select a result | ↑ or ↓ |
+| Copy the private item link | ⌘K |
+| Pin a login in a floating window | ⌘P |
 | View details for any item | ⌘I |
 | Copy a login password or open another item type | ↩ or double-click |
 | Copy username | ⌘↩ |

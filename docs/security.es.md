@@ -9,7 +9,7 @@ Cerrojo es experimental. Tiene firma ad hoc y no cuenta con notarización de App
 Guardá el ZIP y los archivos correspondientes `.zip.sig` y `.zip.sha256` en Descargas. Desde una copia de confianza de este repositorio, ejecutá estos comandos con el nombre del ZIP que descargaste. Se comprueba la firma Ed25519 con la clave pública de `Info.plist`. El último comando comprueba la suma SHA-256.
 
 ```sh
-archive="$HOME/Downloads/Cerrojo-1.6.0-arm64.zip"
+archive="$HOME/Downloads/Cerrojo-1.7.0-arm64.zip"
 swift Tools/verify.swift "$archive" "$archive.sig"
 (cd "$HOME/Downloads" && shasum -a 256 -c "$archive.sha256")
 ```
@@ -27,6 +27,12 @@ swift Tools/verify.swift "$archive" "$archive.sig"
 - **Con Touch ID persistente** se guarda la clave de sesión de la CLI cifrada con HPKE en `cerrojo-session.sealed`, dentro del perfil privado de Cerrojo. La clave de descifrado está protegida por el Secure Enclave de esta Mac y las [huellas registradas al activarla](https://developer.apple.com/documentation/security/secaccesscontrolcreateflags/biometrycurrentset). Cualquier huella de ese conjunto puede autorizar el acceso. Aprobá solo solicitudes que hayas iniciado.
 - Al ocultar el panel se descarta el índice descifrado. Con Touch ID persistente y el bloqueo predeterminado, Cerrojo descarta la clave en memoria al ocultar el panel o a los cinco minutos del desbloqueo. Si elegís otro plazo, conserva la clave en memoria hasta que se bloquee. La sesión cifrada se conserva en disco. La sesión de la CLI sigue vigente y una copia expuesta de su clave seguiría funcionando hasta que se revoque.
 - **Sin guardar la sesión**, con el bloqueo predeterminado, Touch ID solo permite volver durante los cinco minutos posteriores al desbloqueo. Sin biometría, ocultar el panel bloquea la sesión. La suspensión y el bloqueo de pantalla o manual revocan la sesión temporal.
+
+## Accesos fijados y enlaces privados
+
+Al fijar un acceso, Cerrojo queda abierto cuando cambiás de app. El título y el usuario quedan visibles y cualquiera que use tu Mac puede copiar las credenciales hasta que cierres la ventana o se bloquee Cerrojo. Fijar el acceso conserva el plazo de bloqueo original. Para finalizar la sesión de inmediato, pulsá el candado.
+
+Los enlaces privados contienen el identificador del elemento y pueden incluir los de la bóveda y la cuenta. Solo quienes tienen acceso al elemento original pueden abrirlo. A los 30 segundos se borra la copia del portapapeles. Los enlaces que pegaste en otros lugares siguen funcionando mientras el destinatario tenga acceso.
 
 ## Portapapeles
 

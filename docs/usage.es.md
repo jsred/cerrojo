@@ -29,6 +29,14 @@ Buscá por título o tipo de elemento, por ejemplo, `nota viaje`. Para los inici
 
 Pulsá **Ver** o **⌘I** para abrir el detalle. Usá el ojo para mostrar u ocultar un dato y el botón de copia para copiar ese campo. **Esc** vuelve a los resultados y conserva la selección. Los adjuntos se muestran por nombre. Para abrir los archivos, usá la app del proveedor.
 
+Para copiar el usuario y la contraseña por separado, seleccioná un inicio de sesión y pulsá **Fijar** o **⌘P**. La mini ventana queda visible al cambiar de app. Hacé clic en **Usuario**, pegalo en el formulario y repetí con **Contraseña** o **TOTP**. La contraseña y el código nunca se muestran en la ventana.
+
+Podés arrastrar la mini ventana y usar la chincheta tachada para volver a los resultados. **×** o **⌃⌥B** la cierran. El candado bloquea Cerrojo. Fijar un acceso conserva el plazo de bloqueo original.
+
+Para compartir un elemento, hacé clic en el ícono de enlace de la lista, el detalle o la mini ventana. En la lista y el detalle también podés usar **⌘K**. Esperá la confirmación antes de pegarlo. El enlace abre el elemento original en [Bitwarden](https://bitwarden.com/help/link-to-an-item/) o [1Password](https://support.1password.com/item-links/). Solo funciona para quien ya tiene acceso a ese elemento. Si está en tu bóveda personal de Bitwarden, solo vos podés abrirlo.
+
+Cerrojo borra su copia del portapapeles a los 30 segundos. Para obtener el enlace de 1Password consulta la CLI incluso si usás la caché local.
+
 En **Todas las bóvedas**, elegí **Mi bóveda** para ver tus elementos personales o seleccioná una organización. En **Todas las carpetas**, elegí una carpeta personal o compartida. Las subcarpetas aparecen con su ruta completa, por ejemplo, `Equipo/Apps`. Cada carpeta muestra solo los elementos que contiene directamente.
 
 Al cambiar de bóveda se conserva el texto de búsqueda y se vuelve a **Todas las carpetas**. Al sincronizar, se mantiene la selección si sigue disponible. Al ocultar o bloquear el panel, se borra la selección.
@@ -49,6 +57,8 @@ Ambos proveedores admiten inicios de sesión, notas seguras, tarjetas e identida
 | Buscar por nombre, tipo, usuario o dominio | Escribí en el buscador |
 | Crear un elemento y guardarlo | ⌘N y luego ⌘↩ |
 | Cambiar de resultado | ↑ o ↓ |
+| Copiar el enlace privado del elemento | ⌘K |
+| Fijar un inicio de sesión en una mini ventana | ⌘P |
 | Ver el detalle de cualquier elemento | ⌘I |
 | Copiar la contraseña de un inicio de sesión o abrir otro tipo de elemento | ↩ o doble clic |
 | Copiar usuario | ⌘↩ |

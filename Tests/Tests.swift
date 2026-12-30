@@ -46,6 +46,14 @@ import AppKit
     precondition(
       entry.matches("codigo demo") && entry.matches("EJEMPLO") && !entry.matches("skip")
         && !entry.matches("fake"))
+    let itemPath = "/#/vault?cipherId=ba419ec0-a413-4111-b8b6-aff6b822b02e"
+    for region in ["com", "eu"] {
+      let data = Data(#"{"status":"locked","serverUrl":"https://bitwarden.\#(region)"}"#.utf8)
+      let status = try JSONDecoder().decode(Bitwarden.Status.self, from: data)
+      precondition(status.itemLink(for: entry) == "https://vault.bitwarden." + region + itemPath)
+    }
+    let unknown = Bitwarden.Status(status: "locked", userId: nil, serverUrl: "https://bitwarden.eu.invalid")
+    precondition(unknown.itemLink(for: entry) == nil)
     let pw = try mock.value(.password, of: entry, key: token)
     let name = try mock.value(.username, of: entry, key: token)
     let code = try mock.value(.totp, of: entry, key: token)

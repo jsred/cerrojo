@@ -86,6 +86,35 @@ struct OnePassword {
     }
   }
 
+  // "item get --share-link" points at the original. "item share" would publish a copy.
+  func itemLink(for entry: Entry, request: CLIRequest) throws -> String {
+    guard let vault = entry.onePasswordVault, Self.validID(vault.id), Self.validID(entry.id)
+    else { throw VaultError.invalid }
+    let raw = try run(["item", "get", entry.id, "--vault", vault.id, "--share-link"], request: request)
+    let link = String(decoding: raw, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let url = URLComponents(string: link), url.scheme == "https",
+      let host = url.host, ["start.1password.com", "start.1password.eu", "start.1password.ca"].contains(host),
+      url.user == nil, url.password == nil, url.port == nil, url.fragment == nil,
+      url.path == "/open/i", let items = url.queryItems else { throw VaultError.invalid }
+    var fields = [String: String]()
+    for item in items {
+      guard let value = item.value, fields.updateValue(value, forKey: item.name) == nil else {
+        throw VaultError.invalid
+      }
+      switch item.name {
+      case "i": guard value.lowercased() == entry.id else { throw VaultError.invalid }
+      case "v": guard value.lowercased() == vault.id else { throw VaultError.invalid }
+      case "a": guard Self.validID(value.lowercased()) else { throw VaultError.invalid }
+      case "h":
+        guard value.wholeMatch(of: #/[a-zA-Z0-9-]+[.]1password[.](com|ca|eu)/#) != nil
+        else { throw VaultError.invalid }
+      default: throw VaultError.invalid
+      }
+    }
+    guard fields["i"] != nil, fields["v"] != nil else { throw VaultError.invalid }
+    return link
+  }
+
   func details(of entry: Entry, request: CLIRequest) throws -> [DetailField] {
     guard let vault = entry.onePasswordVault, Self.validID(vault.id), Self.validID(entry.id)
     else { throw VaultError.invalid }

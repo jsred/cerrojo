@@ -224,6 +224,20 @@ final class Bitwarden {
   struct Status: Decodable {
     let status: String
     let userId: UUID?
+    let serverUrl: String?
+
+    func itemLink(for entry: Entry) -> String? {
+      guard entry.onePasswordVault == nil, let id = UUID(uuidString: entry.id) else { return nil }
+      // The CLI returns null for the default US cloud. Only link to supported regions.
+      let host: String
+      switch serverUrl {
+      case nil, "https://bitwarden.com", "https://vault.bitwarden.com": host = "vault.bitwarden.com"
+      case "https://bitwarden.eu", "https://vault.bitwarden.eu": host = "vault.bitwarden.eu"
+      default: return nil
+      }
+      // Both older and current web vaults recognize cipherId.
+      return "https://\(host)/#/vault?cipherId=\(id.uuidString.lowercased())"
+    }
   }
 
   func status(session: String? = nil) throws -> Status {

@@ -81,6 +81,15 @@ if (args[0] === 'vault') {
   assert.ok(['username', 'password'].includes(field));
   process.stdout.write(field === 'username' ? 'ana' : ' op example \n');
 } else if (args[1] === 'get') {
+  if (args.includes('--share-link')) {
+    const obj = all.find(entry => entry.id === args[2]);
+    assert(obj);
+    assert.deepEqual(args, ['item', 'get', obj.id, '--vault', obj.vault.id, '--share-link']);
+    const link = 'https://start.1password.com/open/i?a=' + 'A'.repeat(26) +
+      '&v=' + obj.vault.id + '&i=' + obj.id + '&h=team.1password.eu';
+    const override = log + '.link';
+    return process.stdout.write(fs.existsSync(override) ? fs.readFileSync(override) : link + '\n');
+  }
   if (args.includes('--reveal')) {
     if (args[2] === '-') {
       assert.deepEqual(args, ['item','get','-','--format','json','--reveal']);

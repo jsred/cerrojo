@@ -9,7 +9,7 @@ Cerrojo is experimental, ad hoc signed and has not been notarized by Apple or in
 Save the ZIP and its matching `.zip.sig` and `.zip.sha256` files in Downloads. From a trusted checkout of this repository, run the following with the downloaded filename. This checks the Ed25519 signature using the public key in `Info.plist`. The last command checks the SHA-256 checksum.
 
 ```sh
-archive="$HOME/Downloads/Cerrojo-1.6.0-arm64.zip"
+archive="$HOME/Downloads/Cerrojo-1.7.0-arm64.zip"
 swift Tools/verify.swift "$archive" "$archive.sig"
 (cd "$HOME/Downloads" && shasum -a 256 -c "$archive.sha256")
 ```
@@ -27,6 +27,12 @@ swift Tools/verify.swift "$archive" "$archive.sig"
 - **Persistent Touch ID is optional.** Cerrojo stores the HPKE-encrypted CLI session key in `cerrojo-session.sealed` inside its private CLI profile. This Mac’s Secure Enclave protects the decryption key with the [fingerprints enrolled at setup](https://developer.apple.com/documentation/security/secaccesscontrolcreateflags/biometrycurrentset). Any of those fingerprints can authorize access. Approve only prompts you initiated.
 - Hiding the panel clears the decrypted index. With persistent Touch ID and the default lock setting, Cerrojo drops the session key when hidden or five minutes after unlocking. With other durations, the key remains in memory until Cerrojo locks. The encrypted session stays on disk. The underlying CLI session remains valid, so an exposed copy of the key would still work until revoked.
 - **Without persistence**, under the default lock setting, Touch ID can resume the in-memory session for up to five minutes. Without biometrics, hiding the panel locks it. Sleep, screen lock and manual lock revoke the temporary session.
+
+## Pinned logins and private links
+
+A pinned login keeps Cerrojo open when you switch apps. Its title and username stay visible, and anyone using your Mac can copy its credentials until you close the window or Cerrojo locks. Pinning keeps the original lock deadline. Click the lock to end the session immediately.
+
+Private links contain item identifiers and may include vault and account identifiers. Only people with access to the original item can open it. The 30-second timer clears the clipboard copy. Links you paste elsewhere remain usable while the recipient has access.
 
 ## Clipboard
 
