@@ -16,6 +16,8 @@ struct Entry: Equatable, Codable {
   var onePasswordVault: OnePassword.Vault?
 
   var isLogin: Bool { category == ItemKind.login.category }
+  var isCard: Bool { category == ItemKind.card.category }
+  var canPin: Bool { isLogin || isCard }
   var typeName: String { ItemKind.name(for: category) }
   var symbol: String { ItemKind.allCases.first { $0.category == category }?.symbol ?? "doc.text" }
 
@@ -190,6 +192,7 @@ enum Generator {
 }
 
 enum Field: String, Codable { case username, password, totp }
+enum CardField: String, Codable { case number = "ccnum", expiry, cvv, cardholder }
 
 final class Bitwarden {
   static let path = "/opt/homebrew/bin/bw"

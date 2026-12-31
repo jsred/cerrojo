@@ -30,7 +30,9 @@ Click **Ver** or press **⌘I** to see details. Use the eye to show or hide a va
 
 To copy a username and password separately, select a login and click **Fijar** or press **⌘P**. The floating window stays visible when you switch apps. Click **Usuario**, paste it into the form, then repeat with **Contraseña** or **TOTP**. The password and code stay hidden.
 
-Drag the window to move it. Click the crossed-out pin to return to the results, **×** or **⌃⌥B** to close the window, or the lock to lock Cerrojo. Pinning a login keeps the original lock deadline.
+To fill out a payment form, select a card in the list and click **Fijar** or press **⌘P**. Use **Número**, **Vencimiento**, **CVV** and **Titular** to copy the card number, expiration date, security code and cardholder name without displaying them. If your 1Password cache predates this feature, click **Actualizar 1Password** once.
+
+Drag the window to move it. Click the crossed-out pin to return to the results, **×** or **⌃⌥B** to close the window, or the lock to lock Cerrojo. Pinning an item keeps the original lock deadline.
 
 To share an item, click the link icon in the results, details or floating window. In results and details, you can also press **⌘K**. Wait for confirmation before pasting. The link opens the original item in [Bitwarden](https://bitwarden.com/help/link-to-an-item/) or [1Password](https://support.1password.com/item-links/). Only people who already have access to that item can open it. Only you can open links to items in your personal Bitwarden vault.
 
@@ -56,7 +58,7 @@ Both providers support logins, secure notes, cards and identities. For cards, se
 | Create and save an item | ⌘N then ⌘↩ |
 | Select a result | ↑ or ↓ |
 | Copy the private item link | ⌘K |
-| Pin a login in a floating window | ⌘P |
+| Pin a login or card in a floating window | ⌘P |
 | View details for any item | ⌘I |
 | Copy a login password or open another item type | ↩ or double-click |
 | Copy username | ⌘↩ |

@@ -12,7 +12,7 @@
 
 Pulsá **Control + Opción + B** desde cualquier app y buscá por título, tipo, usuario o dominio. **Retorno** copia la contraseña de un acceso. Usá **⌘I** para ver los detalles y **⌘N** para crear un elemento.
 
-Pulsá **⌘P** para mantener un acceso visible mientras cambiás de app. Usá **⌘K** en la lista o el detalle para copiar un enlace privado para quien ya tenga acceso.
+Seleccioná un acceso o una tarjeta y pulsá **Fijar** o **⌘P** para mantener la mini ventana visible mientras cambiás de app. Usá **⌘K** en la lista o el detalle para copiar un enlace privado para quien ya tenga acceso.
 
 **Necesitás Bitwarden.** 1Password es opcional.
 

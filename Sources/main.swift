@@ -11,7 +11,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   var openRepository: (URL) -> Void = { _ = NSWorkspace.shared.open($0) }
   private let shortcut = Shortcut()
   let panel = VaultPanel()
-  private(set) var pinned: LoginPanel?
+  private(set) var pinned: PinnedPanel?
   private var panelVisible: Bool { panel.isVisible || pinned != nil }
   private(set) var pinButton = NSButton()
   private(set) var linkButton = NSButton()
@@ -198,10 +198,9 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     root.put(mark, 20, 376, 28, 32)
     root.put(label("Cerrojo", 18, .bold), 56, 379, 80, 25)
     root.put(hint, 138, 381, 158, 19)
-    pinButton = button("Fijar", #selector(pinLogin))
+    pinButton = button("Fijar", #selector(pinItem))
     pinButton.image = NSImage(systemSymbolName: "pin", accessibilityDescription: nil)
     pinButton.imagePosition = .imageLeading
-    pinButton.toolTip = "Fijar acceso en una mini ventana (⌘P)"
     pinButton.isHidden = true
     root.put(pinButton, 218, 377, 73, 30)
     linkButton = button("Copiar enlace privado al elemento (⌘K)", #selector(copyLink), "link")
@@ -284,7 +283,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
         copyLink()
         return true
       case "p":
-        pinLogin()
+        pinItem()
         return true
       case "i":
         viewItem()
@@ -381,34 +380,34 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
       hint.isHidden = true
     } else { hide() }
   }
-  @objc func pinLogin() {
-    guard showingVault || detail != nil, !busy, let entry = selected, entry.isLogin else { return }
+  @objc func pinItem() {
+    guard showingVault || detail != nil, !busy, let entry = selected, entry.canPin else { return }
     guard sessionValid else { lock(); return }
     if detail != nil { backToResults() }
-    let mini = LoginPanel(entry: entry, controller: self)
+    let mini = PinnedPanel(entry: entry, controller: self)
     mini.setFrameTopLeftPoint(NSPoint(x: panel.frame.maxX - mini.frame.width, y: panel.frame.maxY))
     pinned = mini
     panel.orderOut(nil)
     mini.orderFront(nil)
   }
 
-  @objc func unpinLogin() {
+  @objc func unpinItem() {
     guard pinned != nil, !busy else { return }
     guard sessionValid else { lock(); return }
-    dismissLogin()
+    dismissPinnedItem()
     NSApp.activate(ignoringOtherApps: true)
     panel.makeKeyAndOrderFront(nil)
     panel.makeFirstResponder(search)
     listMessage()
   }
 
-  private func dismissLogin() {
+  private func dismissPinnedItem() {
     pinned?.orderOut(nil)
     pinned = nil
   }
 
   private func clearView() {
-    dismissLogin()
+    dismissPinnedItem()
     locationRequest?.cancel()
     locationRequest = nil
     panel.makeFirstResponder(nil)
@@ -1281,7 +1280,7 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
           self.loadScopes(vault: self.vault, folder: self.folder)
           self.loadCategories(self.category)
           self.filter(keeping: selected)
-          // A refresh must never redirect a pinned copy to a different login.
+          // A refresh must never redirect a pinned copy to a different item.
           if let pinned = self.pinned, pinned.entry != self.selected {
             self.hide()
             return
@@ -1422,8 +1421,9 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
     guard actions.count == 4, form == nil, detail == nil else { return }
     let login = selected?.isLogin == true
     linkButton.isHidden = selected == nil
-    pinButton.isHidden = !login
-    hint.frame.size.width = login ? 76 : 152
+    pinButton.isHidden = selected?.canPin != true
+    pinButton.toolTip = login ? "Fijar acceso en una mini ventana (⌘P)" : "Fijar tarjeta en una mini ventana (⌘P)"
+    hint.frame.size.width = pinButton.isHidden ? 152 : 76
     let widths: [CGFloat] = [114, 142, 99, 89]
     var x: CGFloat = 14
     for (i, button) in actions.enumerated() {
@@ -1679,21 +1679,24 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
       self.copy(value, success: "Dato copiado")
     }
     message("↑ ↓ para desplazarte · Esc para volver · ⌘L para bloquear")
-    func finish(_ fields: [DetailField]?) {
+    loadFields(of: entry, key: key) { [self] fields in
       guard sessionValid else { lock(); return }
       view.show(fields)
       if fields == nil { message("Volvé a la lista y probá sincronizar con ⌘R.", error: true) }
-    }
-    if entry.onePasswordVault != nil {
-      if let cache = opCache, let record = cache.record(entry) {
-        finish(try? cache.fields(entry))
+      else if let record = opCache?.record(entry) {
         let format = Date.FormatStyle(date: .numeric, time: .shortened, locale: Locale(identifier: "es_UY"))
         message("Copia local · " + record.updated.formatted(format))
-      } else {
-        withOnePassword({ try $0.details(of: entry, request: $1) }) { finish(try? $0.get()) }
       }
+    }
+  }
+
+  private func loadFields(of entry: Entry, key: String, completion: @escaping ([DetailField]?) -> Void) {
+    if let cache = opCache, cache.record(entry) != nil {
+      completion(try? cache.fields(entry))
+    } else if entry.onePasswordVault != nil {
+      withOnePassword({ try $0.details(of: entry, request: $1) }) { completion(try? $0.get()) }
     } else {
-      withBitwardenItem({ try $0.details(of: entry, key: key, request: $1) }, completion: finish)
+      withBitwardenItem({ try $0.details(of: entry, key: key, request: $1) }, completion: completion)
     }
   }
 
@@ -1714,6 +1717,30 @@ final class Cerrojo: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableV
   @objc func copyUser() { copyField(.username) }
   @objc func copyPassword() { copyField(.password) }
   @objc func copyCode() { copyField(.totp) }
+  @objc func copyCardNumber() { copyCardField(.number, success: "Número copiado") }
+  @objc func copyCardExpiry() { copyCardField(.expiry, success: "Vencimiento copiado") }
+  @objc func copyCardCode() { copyCardField(.cvv, success: "CVV copiado") }
+  @objc func copyCardholder() { copyCardField(.cardholder, success: "Titular copiado") }
+
+  private func copyCardField(_ field: CardField, success: String) {
+    guard !busy, let entry = pinned?.entry, entry.isCard, let key = session else { return }
+    guard sessionValid else { lock(); return }
+    clipboard.clear()
+    message("Consultando la tarjeta…")
+    loadFields(of: entry, key: key) { [self] fields in
+      guard pinned?.entry == entry else { return }
+      guard sessionValid else { lock(); return }
+      let cached = opCache?.record(entry) != nil
+      guard let value = fields?.first(where: { $0.cardField == field })?.value else {
+        // Caches written before card pinning lack field IDs. Never guess from labels.
+        let needsRefresh = cached && fields?.contains { $0.cardField != nil } != true
+        message(needsRefresh ? "Actualizá la caché de 1Password." : "Dato no disponible.", error: true)
+        return
+      }
+      copy(value, success: cached ? "Caché · " + success : success)
+    }
+  }
+
   private var copyTarget: Entry? { pinned?.entry ?? (showingVault ? selected : nil) }
 
   private var linkTarget: Entry? { detail == nil ? copyTarget : selected }

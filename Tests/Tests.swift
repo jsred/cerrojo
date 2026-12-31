@@ -66,6 +66,16 @@ import AppKit
     }
     let fields = try mock.details(of: card, key: token, request: CLIRequest())
     precondition(fields.filter(\.concealed).map(\.value) == ["0000111122223333", "012", "9876"])
+    precondition(fields.compactMap(\.cardField) == [.cardholder, .number, .expiry, .cvv])
+    let opCard = try DetailField.onePassword(Data("""
+      {"category":"CREDIT_CARD","fields":[
+        {"id":"custom","label":"Número","value":"other"},
+        {"id":"ccnum","value":"0000"},{"id":"cardholder","value":"Prueba"},
+        {"id":"expiry","type":"MONTH_YEAR","value":"203207"},{"id":"cvv","value":"001"}
+      ]}
+      """.utf8))
+    precondition(opCard.map(\.cardField) == [nil, .number, .cardholder, .expiry, .cvv])
+    precondition(opCard.first { $0.cardField == .expiry }?.value == "07/2032")
     for change in ["reprompt": 1, "type": 3, "archivedDate": "today", "deletedDate": "today",
                    "id": UUID().uuidString] as [String: Any] {
       var record: [String: Any] = ["id": note.id, "type": 2, "reprompt": 0, "notes": "hidden"]

@@ -1,11 +1,12 @@
 import Foundation
 
-// Only the detail view and explicitly selected encrypted copies use these fields.
+// Keep field values out of the search index.
 struct DetailField: Equatable, Codable {
   let label: String
   let value: String
   let concealed: Bool
   var loginField: Field? = nil
+  var cardField: CardField? = nil
 
   private typealias Object = [String: Any]
 
@@ -23,9 +24,11 @@ struct DetailField: Equatable, Codable {
       let item = try JSONSerialization.jsonObject(with: raw) as? Object else { throw VaultError.invalid }
 
     var fields = [DetailField]()
-    func add(_ label: String, _ value: Any?, hidden: Bool = false, role: Field? = nil) {
+    func add(_ label: String, _ value: Any?, hidden: Bool = false, role: Field? = nil,
+      cardField: CardField? = nil) {
       guard let text = value as? String, !text.isEmpty else { return }
-      fields.append(DetailField(label: label, value: text, concealed: hidden, loginField: role))
+      fields.append(DetailField(label: label, value: text, concealed: hidden, loginField: role,
+        cardField: cardField))
     }
     func section(_ key: String, _ names: [String]) {
       guard let object = item[key] as? Object else { return }
@@ -41,11 +44,13 @@ struct DetailField: Equatable, Codable {
       for site in login?["uris"] as? [Object] ?? [] { add("Sitio web", site["uri"]) }
     case .note: break
     case .card:
-      section("card", ["cardholderName", "brand", "number"])
       if let card = item["card"] as? Object {
+        add("Titular", card["cardholderName"], cardField: .cardholder)
+        add("Marca", card["brand"])
+        add("Número", card["number"], hidden: true, cardField: .number)
         let expiry = ["expMonth", "expYear"].compactMap { card[$0] as? String }.joined(separator: "/")
-        add("Vencimiento", expiry)
-        add("Código de seguridad", card["code"], hidden: true)
+        add("Vencimiento", expiry, cardField: .expiry)
+        add("Código de seguridad", card["code"], hidden: true, cardField: .cvv)
       }
     case .identity:
       section("identity", ["title", "firstName", "middleName", "lastName", "username", "company",
@@ -90,10 +95,11 @@ struct DetailField: Equatable, Codable {
       if type == "MONTH_YEAR", value.count == 6, value.allSatisfy(\.isNumber) {
         value = String(value.suffix(2)) + "/" + value.prefix(4)
       }
-      // Only canonical login fields qualify for the quick-copy shortcuts.
-      let role = item["category"] as? String == "LOGIN" ? Field(rawValue: id) : nil
+      // Custom labels may duplicate built-in names. Only use the provider's field IDs.
+      let category = item["category"] as? String
       fields.append(DetailField(label: name.isEmpty ? "Campo" : name, value: value, concealed: hidden,
-        loginField: role))
+        loginField: category == ItemKind.login.category ? Field(rawValue: id) : nil,
+        cardField: category == ItemKind.card.category ? CardField(rawValue: id) : nil))
     }
     for url in item["urls"] as? [Object] ?? [] {
       if let href = url["href"] as? String, !href.isEmpty {

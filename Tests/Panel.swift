@@ -1,5 +1,11 @@
 import AppKit
 
+private extension PinnedPanel {
+  func copyButton(_ title: String) -> NSButton {
+    copyButtons.first { $0.title == title }!
+  }
+}
+
 @MainActor func panelTests(_ cli: Bitwarden, _ clipboard: Clipboard, _ board: NSPasteboard) throws {
   let touch = SimulatedTouch(directory: cli.directory)
   let suite = "CerrojoTests." + UUID().uuidString
@@ -244,12 +250,12 @@ import AppKit
   precondition(mini.isVisible && !panel.isVisible && mini.frame.width < panel.frame.width)
   precondition(mini.styleMask.contains(.nonactivatingPanel) && !mini.canBecomeKey)
   precondition(mini.level == .floating && !mini.hidesOnDeactivate && mini.sharingType == .none)
-  mini.user.performClick(nil)
-  precondition(!mini.password.isEnabled && !mini.unpin.isEnabled && !mini.link.isEnabled)
+  mini.copyButton("Usuario").performClick(nil)
+  precondition(!mini.copyButton("Contraseña").isEnabled && !mini.unpin.isEnabled && !mini.link.isEnabled)
   controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: panel))
   waitForUI()
   precondition(mini.isVisible && board.string(forType: .string) == "demo")
-  mini.password.performClick(nil)
+  mini.copyButton("Contraseña").performClick(nil)
   waitForUI()
   precondition(mini.isVisible && board.string(forType: .string) == " demo example ")
   precondition(mini.status.stringValue.contains("Contraseña copiada"))
@@ -257,7 +263,7 @@ import AppKit
   mini.link.performClick(nil)
   precondition(board.string(forType: .string) == "https://vault.bitwarden.com/#/vault?cipherId=ba419ec0-a413-4111-b8b6-aff6b822b02e")
   precondition(mini.status.stringValue.contains("personal"))
-  mini.code.performClick(nil)
+  mini.copyButton("TOTP").performClick(nil)
   waitForUI()
   precondition(board.string(forType: .string) == "020304")
   mini.unpin.performClick(nil)
@@ -324,7 +330,23 @@ import AppKit
   query("")
   choose(type, "Tarjeta")
   precondition(controller.table.numberOfRows == 2)
+  precondition(!controller.pinButton.isHidden && controller.pinButton.isEnabled)
   try snapshot("cards")
+  controller.pinButton.performClick(nil)
+  let cardMini = controller.pinned!
+  precondition(cardMini.isVisible && !panel.isVisible && controller.detail == nil)
+  precondition(cardMini.entry.title == "Compras" && cardMini.copyButtons.count == 4)
+  for (title, expected) in [("Número", "0000111122223333"), ("Vencimiento", "07/2032"),
+    ("CVV", "012"), ("Titular", "Persona de prueba")] {
+    cardMini.copyButton(title).performClick(nil)
+    precondition(controller.busy && !cardMini.unpin.isEnabled && !cardMini.copyButtons.contains { $0.isEnabled })
+    waitForUI()
+    precondition(board.string(forType: .string) == expected && cardMini.isVisible)
+    precondition(!cardMini.status.stringValue.contains(expected))
+  }
+  try snapshot("pinned-card", window: cardMini)
+  cardMini.unpin.performClick(nil)
+  precondition(controller.table.selectedRow == 0 && type.title == "Tarjeta" && panel.isVisible)
   controller.copyPassword()
   precondition(!controller.busy)
   press(36)
@@ -353,6 +375,18 @@ import AppKit
   precondition(controller.detail!.fields.allSatisfy(\.concealed) && controller.detail!.fields.count == 2)
   press(53)
   precondition(controller.table.selectedRow == 1 && type.title == "Tarjeta")
+  press(35, .command, "p")
+  let opCard = controller.pinned!
+  precondition(opCard.entry.title == "Gastos")
+  opCard.copyButton("CVV").performClick(nil)
+  waitForUI()
+  precondition(board.string(forType: .string) == "123")
+  opCard.copyButton("Vencimiento").performClick(nil)
+  waitForUI()
+  precondition(board.string(forType: .string) == nil && opCard.status.stringValue.contains("no disponible"))
+  opCard.unpin.performClick(nil)
+  precondition(controller.table.selectedRow == 1 && type.title == "Tarjeta")
+  print("Passed pinning cards from results, copying fields and handling a missing field.")
   choose(type, "Servidor")
   press(36)
   waitForUI()
@@ -504,12 +538,12 @@ import AppKit
   choose(vault, "1Password · Norte")
   precondition(controller.table.numberOfRows == 0)
   choose(vault, "1Password · Privada")
-  controller.pinLogin()
+  controller.pinItem()
   let opMini = controller.pinned!
-  opMini.user.performClick(nil)
+  opMini.copyButton("Usuario").performClick(nil)
   waitForUI()
   precondition(board.string(forType: .string) == "ana" && !folder.isEnabled)
-  opMini.code.performClick(nil)
+  opMini.copyButton("TOTP").performClick(nil)
   waitForUI()
   precondition(board.string(forType: .string) == "012345")
   let privateLink = "https://start.1password.com/open/i?a=" + String(repeating: "A", count: 26)
@@ -545,8 +579,8 @@ import AppKit
   controller.sync()
   waitForUI()
   precondition(vault.title == "1Password · Privada" && controller.table.numberOfRows == 1)
-  controller.pinLogin()
-  controller.pinned!.password.performClick(nil)
+  controller.pinItem()
+  controller.pinned!.copyButton("Contraseña").performClick(nil)
   precondition(controller.busy)
   controller.lock()
   precondition(controller.pinned == nil && !panel.isVisible)
@@ -724,6 +758,13 @@ import AppKit
   press(53)
   precondition(cachedDetail("gastos").first?.value == "00004444")
   press(53)
+  let beforeCardCopy = opCalls()
+  controller.pinButton.performClick(nil)
+  let cachedCard = controller.pinned!
+  cachedCard.copyButton("Número").performClick(nil)
+  precondition(board.string(forType: .string) == "00004444" && opCalls() == beforeCardCopy)
+  precondition(cachedCard.status.stringValue.contains("Caché"))
+  cachedCard.unpin.performClick(nil)
   precondition(cachedDetail("oficina").map(\.value) == ["server.invalid"])
   press(53)
   precondition(cachedDetail("respaldo").first?.value == " key ")
@@ -826,9 +867,9 @@ import AppKit
   print("Passed Bitwarden settings, connection checks, independent sync, offline fallback and resume.")
   choose(vault, "1Password")
   query("codigo")
-  controller.pinLogin()
+  controller.pinItem()
   let cachedMini = controller.pinned!
-  cachedMini.password.performClick(nil)
+  cachedMini.copyButton("Contraseña").performClick(nil)
   precondition(board.string(forType: .string) == "cached secret" && opCalls() == beforeCached)
   precondition(touch.reads == reads)
   timer.fire()
@@ -849,20 +890,20 @@ import AppKit
   waitForUI()
   precondition(!settings.isVisible && !controller.isLocked && controller.expiry == nil)
   query("codigo")
-  controller.pinLogin()
+  controller.pinItem()
   controller.pinned!.dismiss.performClick(nil)
   precondition(!controller.isLocked && controller.pinned == nil && controller.table.numberOfRows == 0)
   controller.toggle()
   waitForUI()
   query("codigo")
-  controller.pinLogin()
+  controller.pinItem()
   let beforeToggle = controller.pinned!
   controller.toggle()
   precondition(!beforeToggle.isVisible && !panel.isVisible && controller.pinned == nil)
   controller.toggle()
   waitForUI()
   query("codigo")
-  controller.pinLogin()
+  controller.pinItem()
   let beforeSleep = controller.pinned!
   controller.sleepLock()
   precondition(!beforeSleep.isVisible && controller.pinned == nil)
@@ -1013,7 +1054,7 @@ import AppKit
   // The preview still contains the extra login. Its replacement must never
   // become the target of a copy from the floating window.
   try preview()
-  controller.pinLogin()
+  controller.pinItem()
   let removedLogin = controller.pinned!
   precondition(removedLogin.entry.title == "A Código")
   try fm.removeItem(at: hold)

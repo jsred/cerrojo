@@ -31,7 +31,9 @@ Pulsá **Ver** o **⌘I** para abrir el detalle. Usá el ojo para mostrar u ocul
 
 Para copiar el usuario y la contraseña por separado, seleccioná un inicio de sesión y pulsá **Fijar** o **⌘P**. La mini ventana queda visible al cambiar de app. Hacé clic en **Usuario**, pegalo en el formulario y repetí con **Contraseña** o **TOTP**. La contraseña y el código nunca se muestran en la ventana.
 
-Podés arrastrar la mini ventana y usar la chincheta tachada para volver a los resultados. **×** o **⌃⌥B** la cierran. El candado bloquea Cerrojo. Fijar un acceso conserva el plazo de bloqueo original.
+Para completar un pago, seleccioná una tarjeta en la lista y pulsá **Fijar** o **⌘P**. Usá **Número**, **Vencimiento**, **CVV** y **Titular** para copiar cada dato sin mostrarlo. Si usás una caché de 1Password creada antes de esta función, pulsá **Actualizar 1Password** una vez.
+
+Podés arrastrar la mini ventana y usar la chincheta tachada para volver a los resultados. **×** o **⌃⌥B** la cierran. El candado bloquea Cerrojo. Fijar un elemento conserva el plazo de bloqueo original.
 
 Para compartir un elemento, hacé clic en el ícono de enlace de la lista, el detalle o la mini ventana. En la lista y el detalle también podés usar **⌘K**. Esperá la confirmación antes de pegarlo. El enlace abre el elemento original en [Bitwarden](https://bitwarden.com/help/link-to-an-item/) o [1Password](https://support.1password.com/item-links/). Solo funciona para quien ya tiene acceso a ese elemento. Si está en tu bóveda personal de Bitwarden, solo vos podés abrirlo.
 
@@ -58,7 +60,7 @@ Ambos proveedores admiten inicios de sesión, notas seguras, tarjetas e identida
 | Crear un elemento y guardarlo | ⌘N y luego ⌘↩ |
 | Cambiar de resultado | ↑ o ↓ |
 | Copiar el enlace privado del elemento | ⌘K |
-| Fijar un inicio de sesión en una mini ventana | ⌘P |
+| Fijar un acceso o una tarjeta en una mini ventana | ⌘P |
 | Ver el detalle de cualquier elemento | ⌘I |
 | Copiar la contraseña de un inicio de sesión o abrir otro tipo de elemento | ↩ o doble clic |
 | Copiar usuario | ⌘↩ |

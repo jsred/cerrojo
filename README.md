@@ -12,7 +12,7 @@
 
 Press **Control + Option + B** from any app and search by title, type, username or domain. Press **Return** to copy a login password, **⌘I** to view details or **⌘N** to create an item.
 
-Press **⌘P** to keep a login visible while you switch apps. Use **⌘K** in results or details to copy a private link for someone who already has access.
+Select a login or card and click **Fijar** or press **⌘P** to keep the floating window visible while you switch apps. Use **⌘K** in results or details to copy a private link for someone who already has access.
 
 **Bitwarden is required.** 1Password is optional. The interface is in Spanish.
 
